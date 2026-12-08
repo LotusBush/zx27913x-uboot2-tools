@@ -11,7 +11,7 @@ use std::io::{self};
 
 fn usage() -> ! {
     eprintln!(
-        "{} - profile driven flash kit0.1.0 - profile driven flash kit (ZTE ZX279131/132/133)\n\
+        "{} - profile driven flash kit (ZTE ZX279131/132/133)\n\
 \n\
   zx-stock2ubi info   --profile <id>\n\
   zx-stock2ubi check  --profile <id> [--allow-unknown]\n\
@@ -159,12 +159,17 @@ fn main() -> io::Result<()> {
             println!("{header}");
             println!("family {} · boot 分区 {} · env 格式 {} · 擦除 {}", profile.family, profile.boot_partition, profile.env_format, profile.erase_bytes);
             println!("protected: {}", profile.protected_partitions.join(", "));
-            for (n, s) in profile.mtd_signature { println!("  sig {n:<16} 0x{s:08x}"); }
             if let Some(s) = &sys {
-                println!("实测分区表（用于签名收录）:");
+                println!("实测分区表:");
                 for (n, sz, es) in &s.partitions {
                     println!("  {n:<16} size 0x{sz:08x} erase 0x{es:x}");
                 }
+                let recorded = !profile.mtd_signature.is_empty();
+                let same = recorded && profile.mtd_signature.len() == s.partitions.len()
+                    && profile.mtd_signature.iter().zip(s.partitions.iter())
+                        .all(|((n, sz), (pn, ps, _))| n == pn && sz == ps);
+                println!("{}", if same { format!("签名库已收录 {} 分区 ✓", s.partitions.len()) }
+                           else { "签名库未收录本机分区表（识别依赖 stage1 指纹）".to_string() });
             }
         }
         "probe" => {
