@@ -45,9 +45,12 @@ pub const SG350H: Profile = Profile {
                  factory_sha256: &["2ddcc300c1116a019e66a3cff88c836002dd6c26ed37f11cd2b26607c3656b39"] },
         Region { name: "stage2", start: 0x020000, len: 0xB0000, write: true,
                  factory_sha256: &["2d172097b30ff55fa3ba3068381c7f0fcfb08459aa4743525a6c9469ea1864e5"] },
-        Region { name: "slot_area", start: 0x0E0000, len: 0xA0000, write: true, factory_sha256: &[] },
+        // Live device 2026-12-08: the slot area is NOT blank; the factory writes board
+        // data into it. Recorded so the tool can recognise this device.
+        Region { name: "slot_area", start: 0x0E0000, len: 0xA0000, write: true,
+                 factory_sha256: &["152e56baeaace51ee143f9a1b95d3b9d546cb873c259fecdbbb23ffb9d0dd22a"] },
         Region { name: "env", start: 0x180000, len: 0x80000, write: true,
-                 factory_sha256: &[] },
+                 factory_sha256: &["03d077dc5dfc3d91bf10eccb2dc4d07c2674d12b42d3268d443166b551dde759"] },
     ],
     env_regions: &[(0x180000, 0x20000), (0x1A0000, 0x20000), (0x1C0000, 0x20000), (0x1E0000, 0x20000)],
     slot_area: (0x0E0000, 0xA0000),

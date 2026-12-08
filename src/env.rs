@@ -19,11 +19,47 @@ impl EnvBlob {
                 last = format!("0x{start:x}: too short");
                 continue;
             }
-            let (crc_field, body) = raw.split_at(4);
-            let expect = u32::from_le_bytes([crc_field[0], crc_field[1], crc_field[2], crc_field[3]]);
-            let tail = raw.len() - 4;
-            let got = crc32(&raw[4..]);
-            let _ = tail;
+            let _ = raw.len();
+            // Auto-detect the header layout instead of assuming stock U-Boot:
+            // header length 4 or 5 (flag byte), CRC little- or big-endian.
+            let mut detected = None;
+            for header in [4usize, 5] {
+                if raw.len() < header + 4 {
+                    continue;
+                }
+                let field = &raw[0..header];
+                let crc_bytes = if header == 4 {
+                    [field[0], field[1], field[2], field[3]]
+                } else {
+                    [field[1], field[2], field[3], field[4]]
+                };
+                for endian in ["le", "be"] {
+                    let expect = if endian == "le" {
+                        u32::from_le_bytes(crc_bytes)
+                    } else {
+                        u32::from_be_bytes(crc_bytes)
+                    };
+                    if crc32(&raw[header..]) == expect {
+                        detected = Some((header, endian, expect));
+                        break;
+                    }
+                }
+                if detected.is_some() {
+                    break;
+                }
+            }
+            let (header, endian, expect) = match detected {
+                Some(d) => d,
+                None => {
+                    last = format!("0x{:x}: no header layout matched (4/5 byte header, le/be); first bytes {}", start, &raw[..raw.len().min(16)].iter().map(|b| format!("{b:02x}")).collect::<String>());
+                    continue;
+                }
+            };
+            let body = &raw[header..];
+            let got = crc32(body);
+            let _ = got;
+            let _ = endian;
+            let _ = expect;
             let mut pairs = Vec::new();
             for chunk in body.split(|b| *b == 0) {
                 if chunk.is_empty() {

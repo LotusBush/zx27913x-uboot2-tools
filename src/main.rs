@@ -13,7 +13,7 @@ use std::path::Path;
 
 fn usage() -> ! {
     eprintln!(
-        "zx-stock2ubi 0.1.0 - profile driven flash kit (ZTE ZX279131/132/133)\n\
+        "{} - profile driven flash kit0.1.0 - profile driven flash kit (ZTE ZX279131/132/133)\n\
 \n\
   zx-stock2ubi info   --profile <id>\n\
   zx-stock2ubi check  --profile <id> [--allow-unknown]\n\
@@ -23,7 +23,10 @@ fn usage() -> ! {
   zx-stock2ubi flash  --profile <id> --stage2 <file> [--slot-a <file> --slot-b <file>]\n\
                  --manifest <file> --confirm FLASH\n\
 \n\
-Available profiles: sg350h, g7615v1"
+Available profiles: {}"
+        ,
+        env!("CARGO_PKG_VERSION"),
+        profiles::all().iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ")
     );
     std::process::exit(2);
 }
@@ -34,6 +37,7 @@ struct Args {
     manifest: String,
     confirm: String,
     allow_unknown: bool,
+    allow_nonblank_slot: bool,
     stage2: String,
     slot_a: String,
     slot_b: String,
@@ -49,6 +53,7 @@ fn parse(argv: &[String]) -> (String, Args) {
         manifest: String::new(),
         confirm: String::new(),
         allow_unknown: false,
+        allow_nonblank_slot: false,
         stage2: String::new(),
         slot_a: String::new(),
         slot_b: String::new(),
@@ -71,6 +76,7 @@ fn parse(argv: &[String]) -> (String, Args) {
             "--slot-a" => a.slot_a = take(),
             "--slot-b" => a.slot_b = take(),
             "--allow-unknown" => a.allow_unknown = true,
+            "--allow-nonblank-slot" => a.allow_nonblank_slot = true,
             "--only" => {
                 for item in take().split(',') {
                     let trimmed = item.trim().trim_start_matches("mtd");
@@ -353,6 +359,13 @@ fn main() -> io::Result<()> {
                 }
                 let data = std::fs::read(path)?;
                 let (start, len) = *profile.slots.get(idx).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "profile has no such slot"))?;
+                if !region_is_blank(&mtd, start, std::cmp::min(len, profile.slot_max_bytes))? {
+                    if !args.allow_nonblank_slot {
+                        let sha = mtd.hash_region(start, std::cmp::min(len, profile.slot_max_bytes))?;
+                        return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("slot {} at 0x{:x} is NOT blank (sha {}); vendor board data may live there. Back it up, record the sha in the profile, then pass --allow-nonblank-slot", idx, start, &sha[0..16])));
+                    }
+                    println!("warning: slot {} at 0x{:x} is not blank; proceeding because --allow-nonblank-slot was given", idx, start);
+                }
                 if data.len() as u64 > std::cmp::min(len, profile.slot_max_bytes) {
                     return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("slot image {} bytes > slot capacity {}", data.len(), profile.slot_max_bytes)));
                 }
@@ -364,6 +377,24 @@ fn main() -> io::Result<()> {
         _ => usage(),
     }
     Ok(())
+}
+
+/// True when the whole region is erased (0xFF). Vendor firmware writes board data
+/// (MAC/serial/calibration) into the space we plan to use for slots, so a
+/// non-blank slot area is a stop condition, not a warning.
+fn region_is_blank(mtd: &Mtd, start: u64, len: u64) -> io::Result<bool> {
+    let es = mtd.erase_size();
+    let mut block = vec![0u8; es];
+    let mut done = 0u64;
+    while done < len {
+        let want = std::cmp::min(es as u64, len - done) as usize;
+        mtd.block_fd().read_at(&mut block[..want], start + done)?;
+        if !block[..want].iter().all(|b| *b == 0xff) {
+            return Ok(false);
+        }
+        done += want as u64;
+    }
+    Ok(true)
 }
 
 /// Overlay `data` onto the eraseblocks covering [start, start+len), write + verify each block.
