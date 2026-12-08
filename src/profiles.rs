@@ -6,8 +6,10 @@ pub struct Region {
     pub start: u64,
     pub len: u64,
     pub write: bool,
-    /// SHA-256 of the known-good factory content; empty = no fingerprint gate.
-    pub factory_sha256: &'static str,
+    /// Known-good content fingerprints. Several values are allowed: a family can ship
+    /// more than one factory revision, and the live device is the ground truth.
+    /// Empty = no gate.
+    pub factory_sha256: &'static [&'static str],
 }
 
 pub struct Profile {
@@ -40,12 +42,12 @@ pub const SG350H: Profile = Profile {
     boot_partition: "boot",
     regions: &[
         Region { name: "stage1", start: 0x000000, len: 0x20000, write: false,
-                 factory_sha256: "2ddcc300c1116a019e66a3cff88c836002dd6c26ed37f11cd2b26607c3656b39" },
+                 factory_sha256: &["2ddcc300c1116a019e66a3cff88c836002dd6c26ed37f11cd2b26607c3656b39"] },
         Region { name: "stage2", start: 0x020000, len: 0xB0000, write: true,
-                 factory_sha256: "2d172097b30ff55fa3ba3068381c7f0fcfb08459aa4743525a6c9469ea1864e5" },
-        Region { name: "slot_area", start: 0x0E0000, len: 0xA0000, write: true, factory_sha256: "" },
+                 factory_sha256: &["2d172097b30ff55fa3ba3068381c7f0fcfb08459aa4743525a6c9469ea1864e5"] },
+        Region { name: "slot_area", start: 0x0E0000, len: 0xA0000, write: true, factory_sha256: &[] },
         Region { name: "env", start: 0x180000, len: 0x80000, write: true,
-                 factory_sha256: "" },
+                 factory_sha256: &[] },
     ],
     env_regions: &[(0x180000, 0x20000), (0x1A0000, 0x20000), (0x1C0000, 0x20000), (0x1E0000, 0x20000)],
     slot_area: (0x0E0000, 0xA0000),
@@ -64,15 +66,15 @@ pub const G7615V1: Profile = Profile {
     boot_partition: "u-boot",
     regions: &[
         Region { name: "stage1", start: 0x000000, len: 0x20000, write: false,
-                 factory_sha256: "dffb69461c41cc7b4ef498695cd189c76fd327f6c0869ba61efe2751a784a051" },
+                 factory_sha256: &["dffb69461c41cc7b4ef498695cd189c76fd327f6c0869ba61efe2751a784a051"] },
         Region { name: "vendor_blobs", start: 0x020000, len: 0x40000, write: false,
-                 factory_sha256: "d0e8fbb5c51558b0b597b0c61c1685afcfe3274f83d988a570479eac0d991fef" },
+                 factory_sha256: &["d0e8fbb5c51558b0b597b0c61c1685afcfe3274f83d988a570479eac0d991fef"] },
         Region { name: "stage2", start: 0x060000, len: 0x40000, write: true,
-                 factory_sha256: "ec804c26d17f47202086c9b7e53ac667db636dbce98d21fef51855147f7f7348" },
+                 factory_sha256: &["ec804c26d17f47202086c9b7e53ac667db636dbce98d21fef51855147f7f7348"] },
         Region { name: "zboot_elf_pair", start: 0x140000, len: 0x80000, write: false,
-                 factory_sha256: "1da3853c6c7bbe299cae2ccd3abc6f107dda3fdbac8c6fd5ee252bfb7255dafe" },
-        Region { name: "slot_area", start: 0x1C0000, len: 0xC0000, write: true, factory_sha256: "" },
-        Region { name: "env", start: 0x280000, len: 0x20000, write: true, factory_sha256: "" },
+                 factory_sha256: &["1da3853c6c7bbe299cae2ccd3abc6f107dda3fdbac8c6fd5ee252bfb7255dafe"] },
+        Region { name: "slot_area", start: 0x1C0000, len: 0xC0000, write: true, factory_sha256: &[] },
+        Region { name: "env", start: 0x280000, len: 0x20000, write: true, factory_sha256: &[] },
     ],
     env_regions: &[(0x280000, 0x20000)],
     slot_area: (0x1C0000, 0xC0000),
@@ -92,12 +94,12 @@ pub const SKD848: Profile = Profile {
     boot_partition: "u-boot",
     regions: &[
         Region { name: "stage1", start: 0x000000, len: 0x20000, write: false,
-                 factory_sha256: "04f96e65b46eb1cbff48222a8a30c82080c9458dbe07ddce8a29f12861d37b6b" },
+                 factory_sha256: &["04f96e65b46eb1cbff48222a8a30c82080c9458dbe07ddce8a29f12861d37b6b"] },
         Region { name: "stage2", start: 0x020000, len: 0x40000, write: true,
-                 factory_sha256: "bd0b2798869450eb536d4bdfb3f71fa00531ef1e2bc4476941faee0da706cb9d" },
-        Region { name: "slot_area", start: 0x060000, len: 0x120000, write: true, factory_sha256: "" },
+                 factory_sha256: &["bd0b2798869450eb536d4bdfb3f71fa00531ef1e2bc4476941faee0da706cb9d"] },
+        Region { name: "slot_area", start: 0x060000, len: 0x120000, write: true, factory_sha256: &[] },
         Region { name: "env", start: 0x180000, len: 0x20000, write: true,
-                 factory_sha256: "21c04cd890bfcca6ede441163454fce011c5fb3138a29b5f72a0f76f51bd2ac2" },
+                 factory_sha256: &["21c04cd890bfcca6ede441163454fce011c5fb3138a29b5f72a0f76f51bd2ac2"] },
     ],
     env_regions: &[(0x180000, 0x20000)],
     slot_area: (0x060000, 0x120000),

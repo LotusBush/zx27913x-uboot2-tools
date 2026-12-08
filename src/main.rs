@@ -8,6 +8,7 @@ mod profiles;
 use mtd::{Mtd, Partition};
 use profiles::Profile;
 use std::io::{self, Write};
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 fn usage() -> ! {
@@ -104,20 +105,19 @@ fn find_boot(profile: &Profile, parts: &[Partition]) -> Option<Partition> {
 fn region_status(profile: &Profile, mtd: &Mtd) -> Vec<String> {
     let mut lines = Vec::new();
     for region in profile.regions {
-        let data = match mtd.read(region.start, region.len as usize) {
-            Ok(d) => d,
+        let sha = match mtd.hash_region(region.start, region.len) {
+            Ok(s) => s,
             Err(e) => {
                 lines.push(format!("  {:<14} 0x{:07x}+0x{:x} READ FAIL {e}", region.name, region.start, region.len));
                 continue;
             }
         };
-        let sha = digest::sha256_hex(&data);
         let verdict = if region.factory_sha256.is_empty() {
             "no gate".to_string()
-        } else if sha == region.factory_sha256 {
-            "factory match".to_string()
+        } else if region.factory_sha256.contains(&sha.as_str()) {
+            "known fingerprint".to_string()
         } else {
-            "FINGERPRINT MISMATCH".to_string()
+            "UNKNOWN (not in profile)".to_string()
         };
         lines.push(format!(
             "  {:<14} 0x{:07x}+0x{:x} write={} sha={} {}",
@@ -138,7 +138,7 @@ fn banner_ok(profile: &Profile, mtd: &Mtd) -> bool {
     data.windows(profile.stage2_banner.len()).any(|w| w == profile.stage2_banner.as_bytes())
 }
 
-fn preflight(profile: &Profile, allow_unknown: bool) -> io::Result<(Mtd, Vec<Partition>)> {
+fn preflight(profile: &Profile, allow_unknown: bool, enforce: bool) -> io::Result<(Mtd, Vec<Partition>)> {
     let parts = mtd::discover()?;
     let boot = find_boot(profile, &parts)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{}'", profile.boot_partition)))?;
@@ -162,13 +162,14 @@ fn preflight(profile: &Profile, allow_unknown: bool) -> io::Result<(Mtd, Vec<Par
     }
     for region in profile.regions {
         if !region.factory_sha256.is_empty() {
-            let data = mtd.read(region.start, region.len as usize)?;
-            let sha = digest::sha256_hex(&data);
-            if sha != region.factory_sha256 {
+            let sha = mtd.hash_region(region.start, region.len)?;
+            if !region.factory_sha256.contains(&sha.as_str()) {
                 if region.write {
                     println!("note: {} content differs from factory baseline (already modified?)", region.name);
-                } else if !allow_unknown {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, format!("protected region {} fingerprint mismatch ({} != {}); refusing. Re-read the device and extend the profile, never guess.", region.name, &sha[0..12], &region.factory_sha256[0..12])));
+                } else if enforce && !allow_unknown {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, format!("protected region {} is not a known factory fingerprint (live {}); refusing to write. Record the live value in the profile after verifying the dump, never guess.", region.name, &sha[0..16])));
+                } else {
+                    println!("warning: protected region {} live fingerprint {} is not in the profile (read-only is allowed)", region.name, &sha[0..16]);
                 }
             }
         }
@@ -203,32 +204,52 @@ fn verify_manifest(path: &str, parts: &[Partition]) -> io::Result<()> {
     Ok(())
 }
 
-fn cmd_backup(profile: &Profile, out: &str) -> io::Result<()> {
+fn cmd_backup(profile: &Profile, out: &str, only: &[u32]) -> io::Result<()> {
     std::fs::create_dir_all(out)?;
     let parts = mtd::discover()?;
     let mut manifest = String::new();
     for p in &parts {
+        if !only.is_empty() && !only.contains(&p.index) {
+            println!("skipping mtd{} {} (--only)", p.index, p.name);
+            continue;
+        }
         let m = Mtd::open(p.clone())?;
         let name = format!("mtd{}-{}.bin", p.index, p.name.replace(' ', "_"));
         let path = Path::new(out).join(&name);
-        let mut file = std::fs::File::create(&path)?;
+        // Stream one erase block at a time: this device family has 512 MiB RAM
+        // and partitions up to 256 MiB; never buffer a whole partition.
+        let es = m.erase_size();
+        let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
+        let mut hasher = digest::Sha256::new();
+        let mut block = vec![0u8; es];
         let mut offset = 0u64;
-        let es = m.erase_size() as u64;
+        let mut written = 0u64;
         let mut bad = 0usize;
-        let mut hash_input: Vec<u8> = Vec::new();
         while offset < p.size {
-            let len = std::cmp::min(es, p.size - offset) as usize;
-            let block = m.read(offset, len)?;
+            let want = std::cmp::min(es as u64, p.size - offset) as usize;
+            let mut read = 0usize;
+            while read < want {
+                let n = m.block_fd().read_at(&mut block[read..want], offset + read as u64)?;
+                if n == 0 {
+                    break;
+                }
+                read += n;
+            }
             if m.is_bad(offset) {
                 bad += 1;
             }
-            file.write_all(&block)?;
-            hash_input.extend_from_slice(&block);
-            offset += len as u64;
+            file.write_all(&block[..read])?;
+            hasher.update(&block[..read]);
+            written += read as u64;
+            if read < want {
+                break;
+            }
+            offset += read as u64;
         }
         file.flush()?;
-        let sha = digest::sha256_hex(&hash_input);
-        println!("backed up mtd{} {} -> {} ({} bytes, {} bad blocks)", p.index, p.name, name, hash_input.len(), bad);
+        drop(file);
+        let sha = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        println!("backed up mtd{} {} -> {} ({} bytes, {} bad blocks)", p.index, p.name, name, written, bad);
         manifest.push_str(&format!("{sha}  {name}\n"));
     }
     let stamp = format!("{}.sha256", profile.id);
@@ -244,7 +265,7 @@ fn main() -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing or unknown --profile"))?;
     match cmd.as_str() {
         "info" | "check" => {
-            let (mtd, parts) = preflight(profile, args.allow_unknown)?;
+            let (mtd, parts) = preflight(profile, args.allow_unknown, false)?;
             println!("profile {} - {}  [family {}]", profile.id, profile.title, profile.family);
             println!("soc {} erase {} boot partition mtd{} '{}' size 0x{:x}", profile.soc, profile.erase_bytes, mtd.partition.index, mtd.partition.name, mtd.partition.size);
             println!("oob {} writesize {}", mtd.oob_size, mtd.write_size);
@@ -273,9 +294,17 @@ fn main() -> io::Result<()> {
                     p.index, p.name, c, b, sz, es, ws, oo, fl);
             }
         }
-        "backup" => cmd_backup(profile, &args.out)?,
+        "backup" => cmd_backup(profile, &args.out, &args.only)?,
+        "hash" => {
+            let (mtd, _) = preflight(profile, args.allow_unknown, false)?;
+            for region in profile.regions {
+                let sha = mtd.hash_region(region.start, region.len)?;
+                let known = region.factory_sha256.contains(&sha.as_str());
+                println!("{:<14} 0x{:07x}+0x{:x} write={} {} sha={}", region.name, region.start, region.len, region.write, if known { "KNOWN" } else { "UNKNOWN" }, sha);
+            }
+        }
         "env-dump" => {
-            let (mtd, _) = preflight(profile, args.allow_unknown)?;
+            let (mtd, _) = preflight(profile, args.allow_unknown, true)?;
             let blob = env::EnvBlob::read(&mtd, profile)?;
             for (k, v) in &blob.pairs {
                 println!("{k}={v}");
@@ -286,7 +315,7 @@ fn main() -> io::Result<()> {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing: pass --confirm ENV to write the environment"));
             }
             verify_manifest(&args.manifest, &mtd::discover()?)?;
-            let (mtd, _) = preflight(profile, args.allow_unknown)?;
+            let (mtd, _) = preflight(profile, args.allow_unknown, true)?;
             let mut blob = env::EnvBlob::read(&mtd, profile)?;
             for (k, v) in &args.sets {
                 println!("set {k} = {v} (was {})", blob.get(k).unwrap_or("<unset>"));
@@ -304,7 +333,7 @@ fn main() -> io::Result<()> {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing: pass --confirm FLASH to erase and write"));
             }
             verify_manifest(&args.manifest, &mtd::discover()?)?;
-            let (mtd, _) = preflight(profile, args.allow_unknown)?;
+            let (mtd, _) = preflight(profile, args.allow_unknown, true)?;
             if !args.stage2.is_empty() {
                 let data = std::fs::read(&args.stage2)?;
                 let region = profile.regions.iter().find(|r| r.name == "stage2")

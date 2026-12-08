@@ -151,6 +151,10 @@ impl Mtd {
         Ok(Self { partition, raw, block, size, erase_size, write_size, oob_size })
     }
 
+    pub fn block_fd(&self) -> &File {
+        &self.block
+    }
+
     pub fn erase_size(&self) -> usize {
         self.erase_size as usize
     }
@@ -200,6 +204,31 @@ impl Mtd {
             ));
         }
         Ok(())
+    }
+
+    /// Stream a region's SHA-256 without loading it into memory.
+    pub fn hash_region(&self, offset: u64, len: u64) -> io::Result<String> {
+        let es = self.erase_size();
+        let mut h = crate::digest::Sha256::new();
+        let mut done = 0u64;
+        let mut buf = vec![0u8; es];
+        while done < len {
+            let want = std::cmp::min(es as u64, len - done) as usize;
+            let mut read = 0usize;
+            while read < want {
+                let n = self.block.read_at(&mut buf[read..want], offset + done + read as u64)?;
+                if n == 0 {
+                    break;
+                }
+                read += n;
+            }
+            h.update(&buf[..read]);
+            done += read as u64;
+            if read < want {
+                break;
+            }
+        }
+        Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
     }
 
     /// Read a region through the block device.
