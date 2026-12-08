@@ -154,7 +154,7 @@ fn preflight(profile: &Profile, allow_unknown: bool) -> io::Result<(Mtd, Vec<Par
         }
     }
     let mtd = Mtd::open(boot.clone())?;
-    if mtd.info.size as u64 != boot.size {
+    if mtd.size != boot.size {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "partition size disagrees with MEMGETINFO"));
     }
     if !banner_ok(profile, &mtd) {
@@ -245,9 +245,9 @@ fn main() -> io::Result<()> {
     match cmd.as_str() {
         "info" | "check" => {
             let (mtd, parts) = preflight(profile, args.allow_unknown)?;
-            println!("profile {} - {}", profile.id, profile.title);
+            println!("profile {} - {}  [family {}]", profile.id, profile.title, profile.family);
             println!("soc {} erase {} boot partition mtd{} '{}' size 0x{:x}", profile.soc, profile.erase_bytes, mtd.partition.index, mtd.partition.name, mtd.partition.size);
-            println!("oob {} writesize {}", mtd.info.oobsize, mtd.info.writesize);
+            println!("oob {} writesize {}", mtd.oob_size, mtd.write_size);
             for line in region_status(profile, &mtd) {
                 println!("{line}");
             }
@@ -260,12 +260,18 @@ fn main() -> io::Result<()> {
         }
         "probe" => {
             let parts = mtd::discover()?;
-            let boot = find_boot(profile, &parts)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no boot partition"))?;
-            println!("probing mtd{} '{}'", boot.index, boot.name);
-            let (size, buf) = mtd::probe_memgetinfo(boot.index)?;
-            println!("kernel struct size = {size}");
-            println!("raw: {}", buf.iter().map(|b| format!("{b:02x}")).collect::<String>());
+
+            for p in &parts {
+                let c = mtd::find_char_node(p.index).unwrap_or_else(|| "-none-".into());
+                let b = mtd::find_block_node(p.index).unwrap_or_else(|| "-none-".into());
+                let sz = mtd::sysfs_number(p.index, "size").unwrap_or(0);
+                let es = mtd::sysfs_number(p.index, "erasesize").unwrap_or(0);
+                let ws = mtd::sysfs_number(p.index, "writesize").unwrap_or(0);
+                let oo = mtd::sysfs_number(p.index, "oobsize").unwrap_or(0);
+                let fl = mtd::flags(p.index).unwrap_or(0);
+                println!("mtd{:<2} {:<15} char={} block={} size=0x{:x} erase=0x{:x} write=0x{:x} oob=0x{:x} flags=0x{:x}",
+                    p.index, p.name, c, b, sz, es, ws, oo, fl);
+            }
         }
         "backup" => cmd_backup(profile, &args.out)?,
         "env-dump" => {

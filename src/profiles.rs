@@ -12,6 +12,8 @@ pub struct Region {
 
 pub struct Profile {
     pub id: &'static str,
+    /// SDK family semantics, not model semantics.
+    pub family: &'static str,
     pub title: &'static str,
     pub soc: &'static str,
     pub erase_bytes: u64,
@@ -31,6 +33,7 @@ pub struct Profile {
 
 pub const SG350H: Profile = Profile {
     id: "sg350h",
+    family: "zx-sdk-thirdparty",
     title: "ZTE ZXHN SG350H (ZX279133)",
     soc: "ZX279133",
     erase_bytes: 131072,
@@ -54,6 +57,7 @@ pub const SG350H: Profile = Profile {
 
 pub const G7615V1: Profile = Profile {
     id: "g7615v1",
+    family: "zte-proprietary",
     title: "ZTE ZXHN G7615V1 (ZX279132)",
     soc: "ZX279132",
     erase_bytes: 131072,
@@ -81,6 +85,7 @@ pub const G7615V1: Profile = Profile {
  
 pub const SKD848: Profile = Profile {
     id: "skd848",
+    family: "zx-sdk-thirdparty",
     title: "SK-D848 (ZX279131)",
     soc: "ZX279131",
     erase_bytes: 131072,

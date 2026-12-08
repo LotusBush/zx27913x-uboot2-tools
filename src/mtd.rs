@@ -8,25 +8,6 @@ pub const MTD_CAP_PPLAIN_WRITE: u32 = 0x400;
 pub const MTD_NO_ERASE: u32 = 0x1000;
 pub const MTD_POWERUP_LOCK: u32 = 0x2000;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct MtdInfo {
-    pub size: u64,
-    pub eraserazebit: i32,
-    pub eraseraze: i32,
-    pub writesize: i32,
-    pub oobsize: i32,
-    pub pad: u32,
-    pub pid: i32,
-    pub lg_ppb: u16,
-    pub bitflip: u16,
-    pub pad2: [u32; 2],
-    pub writectr: i32,
-    pub pad3: i32,
-    pub corrected: u32,
-    pub unfixed: u32,
-    pub tail: [u8; 64],
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -39,37 +20,8 @@ const fn ioc(dir: u64, nr: u64, size: usize) -> libc::Ioctl {
     ((dir << 30) | ((b'M' as u64) << 8) | nr | ((size as u64) << 16)) as libc::Ioctl
 }
 
-const MEMGETINFO: libc::Ioctl = ioc(2, 1, std::mem::size_of::<MtdInfo>());
 const MEMERASE: libc::Ioctl = ioc(1, 2, std::mem::size_of::<EraseReq>());
 const MEMGETBADBLOCK: libc::Ioctl = ioc(1, 11, 8);
-
-/// Probe which struct size the running kernel accepts for MEMGETINFO.
-/// The ioctl number embeds the size, so only the exact kernel size succeeds;
-/// everything else comes back as ENOTTY (errno 25).
-pub fn probe_memgetinfo(index: u32) -> io::Result<(usize, Vec<u8>)> {
-    let raw = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(format!("/dev/mtd{index}"))?;
-    let candidates: [usize; 14] = [40, 44, 48, 52, 56, 60, 64, 68, 72, 80, 88, 96, 104, 112];
-    for size in candidates {
-        let mut buf = vec![0u8; 128];
-        let cmd = ioc(2, 1, size);
-        let rc = unsafe { libc::ioctl(raw.as_raw_fd(), cmd, buf.as_mut_ptr()) };
-        if rc == 0 {
-            return Ok((size, buf));
-        }
-        let e = io::Error::last_os_error();
-        println!("  size {:>3} -> errno {:?}", size, e.raw_os_error());
-    }
-    Err(io::Error::new(io::ErrorKind::Unsupported, "no MEMGETINFO size accepted"))
-}
-
-impl Default for MtdInfo {
-    fn default() -> Self {
-        unsafe { core::mem::zeroed() }
-    }
-}
 
 #[derive(Debug, Clone)]
 pub struct Partition {
@@ -117,29 +69,90 @@ pub struct Mtd {
     pub partition: Partition,
     raw: File,
     block: File,
-    pub info: MtdInfo,
+    pub size: u64,
+    pub erase_size: u64,
+    pub write_size: u64,
+    pub oob_size: u64,
+}
+
+pub fn sysfs_number(index: u32, field: &str) -> Option<u64> {
+    let raw = std::fs::read_to_string(format!("/sys/class/mtd/mtd{index}/{field}")).ok()?;
+    let raw = raw.trim().to_string();
+    if let Some(hex) = raw.strip_prefix("0x") {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        raw.parse().ok()
+    }
+}
+
+/// Classify a node: 'c' character, 'b' block, 'x' unknown/absent.
+pub fn node_kind(path: &str) -> char {
+    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+    let c = match std::ffi::CString::new(path) {
+        Ok(c) => c,
+        Err(_) => return 'x',
+    };
+    if unsafe { libc::stat(c.as_ptr(), st.as_mut_ptr()) } != 0 {
+        return 'x';
+    }
+    let mode = unsafe { st.assume_init() }.st_mode as u32;
+    if mode & 0o170000 == 0o020000 {
+        'c'
+    } else if mode & 0o170000 == 0o060000 {
+        'b'
+    } else {
+        'x'
+    }
+}
+
+/// Vendor rootfs put MTD char nodes in different places; find the character node.
+pub fn find_char_node(index: u32) -> Option<String> {
+    for cand in [
+        format!("/dev/mtd{index}"),
+        format!("/dev/mtd/character{index}"),
+        format!("/dev/mtd{index}c"),
+        format!("/dev/character{index}"),
+    ] {
+        if node_kind(&cand) == 'c' {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+pub fn find_block_node(index: u32) -> Option<String> {
+    for cand in [
+        format!("/dev/mtdblock{index}"),
+        format!("/dev/mtd/block{index}"),
+        format!("/dev/block{index}"),
+    ] {
+        if node_kind(&cand) == 'b' {
+            return Some(cand);
+        }
+    }
+    None
 }
 
 impl Mtd {
     pub fn open(partition: Partition) -> io::Result<Self> {
-        let raw = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(format!("/dev/mtd{}", partition.index))?;
-        let block = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(format!("/dev/mtdblock{}", partition.index))?;
-        let mut info = MtdInfo::default();
-        let rc = unsafe { libc::ioctl(raw.as_raw_fd(), MEMGETINFO, &mut info as *mut MtdInfo) };
-        if rc != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Self { partition, raw, block, info })
+        let index = partition.index;
+        let char_path = find_char_node(index).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, format!("no character node for mtd{index} (checked /dev/mtd{index}, /dev/mtd/character{index})"))
+        })?;
+        let block_path = find_block_node(index).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, format!("no block node for mtd{index} (checked /dev/mtdblock{index}, /dev/mtd/block{index})"))
+        })?;
+        let raw = OpenOptions::new().read(true).write(true).open(&char_path)?;
+        let block = OpenOptions::new().read(true).write(true).open(&block_path)?;
+        let size = sysfs_number(index, "size").unwrap_or(partition.size);
+        let erase_size = sysfs_number(index, "erasesize").unwrap_or(partition.erase_size);
+        let write_size = sysfs_number(index, "writesize").unwrap_or(2048);
+        let oob_size = sysfs_number(index, "oobsize").unwrap_or(64);
+        Ok(Self { partition, raw, block, size, erase_size, write_size, oob_size })
     }
 
     pub fn erase_size(&self) -> usize {
-        self.info.eraseraze as usize
+        self.erase_size as usize
     }
 
     pub fn is_bad(&self, offset: u64) -> bool {
