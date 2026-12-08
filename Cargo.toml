@@ -1,6 +1,6 @@
 [package]
 name = "zx-stock2ubi"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 license = "GPL-2.0-only"
 description = "Read-only-first flashing ecosystem for ZTE ZX279131/132/133 (profile driven)"

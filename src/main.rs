@@ -48,10 +48,12 @@ struct Args {
 }
 
 fn parse(argv: &[String]) -> (String, Args) {
-    // Bare invocation = auto-detect and show the machine (model/chip/RAM/flash).
+    // Bare invocation follows the ecosystem pattern (an758x / rtl9617c tools):
+    // auto-detect the machine and go straight to the web UI on :3333.
+    let bare = argv.is_empty();
     let cmd = match argv.first() {
         Some(c) => c.clone(),
-        None => "sysinfo".to_string(),
+        None => "serve".to_string(),
     };
     let mut a = Args {
         profile: String::new(),
@@ -182,7 +184,10 @@ fn main() -> io::Result<()> {
         }
         "backup" => ops::cmd_backup(profile, &args.out, &args.only)?,
         "serve" => {
-            web::run(profile, &args.listen, &args.staging, &header)?;
+            let staging = if args.staging.is_empty() { "/var/tmp/zx-stage".to_string() } else { args.staging.clone() };
+            let listen = if args.listen.is_empty() { "0.0.0.0:3333".to_string() } else { args.listen.clone() };
+            println!("{header}");
+            web::run(profile, &listen, &staging, &header)?;
             return Ok(());
         }
         "hash" => {
