@@ -245,7 +245,7 @@ fn main() -> io::Result<()> {
     match cmd.as_str() {
         "info" | "check" => {
             let (mtd, parts) = preflight(profile, args.allow_unknown)?;
-            println!("profile {} - {}", profile.id, profile.title);
+            println!("profile {} - {}  [family {}]", profile.id, profile.title, profile.family);
             println!("soc {} erase {} boot partition mtd{} '{}' size 0x{:x}", profile.soc, profile.erase_bytes, mtd.partition.index, mtd.partition.name, mtd.partition.size);
             println!("oob {} writesize {}", mtd.oob_size, mtd.write_size);
             for line in region_status(profile, &mtd) {
