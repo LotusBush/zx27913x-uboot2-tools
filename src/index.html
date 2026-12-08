@@ -43,18 +43,8 @@ footer{padding:12px;text-align:center;font-size:12.5px;border-top:1px solid #dfe
 </section>
 
 <section>
-  <h2>第一步：证明备份已完成</h2>
-  <p class="hint">先下载你要保留的分区（建议全部），把 <code>backup</code> 生成的清单和引导分区备份上传。清单校验通过之前，任何写入都会被拒绝。</p>
-  <div class="row">
-    <div><label>备份清单（<code>{{PROFILE}}.sha256</code>）</label><input type="file" id="manifest"></div>
-    <div><label>引导分区备份（{{BOOT}}）</label><input type="file" id="boot_backup"></div>
-    <div style="flex:0 0 auto;align-self:flex-end"><button onclick="stage(['manifest','boot_backup'])">上传并校验</button></div>
-  </div>
-  <pre id="verify"></pre>
-</section>
-
-<section>
-  <h2>第二步：刷入</h2>
+  <h2>刷入第三方 U-Boot（只动 {{BOOT}} 的 stage2 / 空闲槽位）</h2>
+  <p class="hint">刷写唯一涉及的分区就是 <b>{{BOOT}}</b>：只写 stage2 与空闲槽位，stage1 与厂商标记只读的区域永不动。其他分区本工具一概不碰——重建 UBI 等是第三方 U-Boot 起来之后的事。</p>
   <div class="row">
     <div><label>stage2 镜像（第三方 U-Boot 主体）</label><input type="file" id="stage2.bin"></div>
     <div><label>slot0 镜像（可选，双槽 A）</label><input type="file" id="slot0.bin"></div>
@@ -86,18 +76,6 @@ footer{padding:12px;text-align:center;font-size:12.5px;border-top:1px solid #dfe
 const P='{{PROFILE}}';
 function files(id){const i=document.getElementById(id);return i.files[0]||null;}
 async function post(url, body){const r=await fetch(url,{method:'POST',body:body||''});return await r.text();}
-async function stage(names){
-  const box=document.getElementById('verify');box.textContent='';
-  for(const n of names){
-    const f=files(n);
-    if(!f){box.className='bad';box.textContent='缺少文件：'+n;return;}
-    const r=await (await fetch('/api/stage?name='+n,{method:'POST',body:f})).text();
-    box.textContent+=r+'\n';
-  }
-  const v=await post('/api/verify');
-  box.className = v.includes('拒绝')?'bad':'ok';
-  box.textContent+='\n'+v;
-}
 async function scan(){
   const box=document.getElementById('scan');box.textContent='扫描中…';
   const r=await fetch('/api/regions');

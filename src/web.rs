@@ -7,7 +7,6 @@
 //! runtime dependencies, no vendor ioctls. Lowest kernel seen in this family:
 //! 4.1.25+ (SK-D848), so nothing newer than 4.1 is required.
 use crate::env as envmod;
-use crate::manifest;
 use crate::mtd::{self, Mtd};
 use crate::ops::{self, Log};
 use crate::profiles::Profile;
@@ -224,11 +223,6 @@ fn handle(mut stream: TcpStream, ctx: &Ctx) -> io::Result<()> {
             std::fs::write(stage_path(ctx, &name), &req.body)?;
             reply(&mut stream, &format!("已接收 {} ({} 字节)", sanitize(&name), req.body.len()))?;
         }
-        ("POST", "/api/verify") => {
-            let log = Log::new();
-            let r = verify_staged(ctx, &log);
-            reply(&mut stream, &format!("{}{}", log.take(), { let x = r.map(|_| "清单校验通过".to_string()).unwrap_or_else(|e| format!("拒绝: {e}")); x }))?;
-        }
         ("POST", "/api/flash") => {
             if q(&req.query, "confirm") != "FLASH" {
                 return reply(&mut stream, "拒绝：确认框必须输入 FLASH");
@@ -283,16 +277,11 @@ fn scan_regions(profile: &Profile, log: &Log) -> io::Result<String> {
     Ok(json)
 }
 
-/// The device cannot see the operator's backup set, so the browser flow demands
-/// the manifest plus the file it lists. No verified manifest => no write.
-fn verify_staged(ctx: &Ctx, log: &Log) -> io::Result<()> {
-    let text = std::fs::read_to_string(stage_path(ctx, "manifest")).map_err(|_| io::Error::new(io::ErrorKind::NotFound, "第一步：上传备份清单（backup 生成的 <profile>.sha256）"))?;
-    let boot = std::fs::read(stage_path(ctx, "boot_backup")).map_err(|_| io::Error::new(io::ErrorKind::NotFound, format!("第一步：上传本页面下载的 {}（引导分区）备份", ctx.profile.boot_partition)))?;
-    manifest::verify(&text, &[(ctx.profile.boot_partition.to_string(), boot)], ctx.profile, log)
-}
-
+/// Backup is the user's own job on this page (list + download each partition).
+/// Flashing only ever touches the boot partition (stage2 / free slots); every
+/// other partition belongs to the third-party u-boot world after a successful
+/// flash - not this tool's business. No manifest gate on the browser flow.
 fn do_flash(ctx: &Ctx, query: &str, log: &Log) -> io::Result<()> {
-    verify_staged(ctx, log)?;
     ops::check_kernel(ctx.profile, true)?;
     let (mtd, _) = ops::preflight(ctx.profile, false, true)?;
     let target = q(query, "target");
@@ -331,7 +320,6 @@ fn do_flash(ctx: &Ctx, query: &str, log: &Log) -> io::Result<()> {
 }
 
 fn do_env(ctx: &Ctx, query: &str, log: &Log) -> io::Result<()> {
-    verify_staged(ctx, log)?;
     ops::check_kernel(ctx.profile, true)?;
     let (mtd, _) = ops::preflight(ctx.profile, false, true)?;
     let mut blob = envmod::EnvBlob::read(&mtd, ctx.profile)?;
