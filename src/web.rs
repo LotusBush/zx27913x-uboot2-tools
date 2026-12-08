@@ -282,42 +282,26 @@ fn scan_regions(profile: &Profile, log: &Log) -> io::Result<String> {
 /// other partition belongs to the third-party u-boot world after a successful
 /// flash - not this tool's business. No manifest gate on the browser flow.
 fn do_flash(ctx: &Ctx, query: &str, log: &Log) -> io::Result<()> {
-    // Brick guard FIRST: the uploaded image must carry a ZXB1 header naming THIS model.
-    let target = q(query, "target");
-    let image = std::fs::read(stage_path(ctx, &format!("{target}.bin"))).map_err(|_| io::Error::new(io::ErrorKind::NotFound, format!("没有上传 {target} 镜像")))?;
-    let image = ops::unpack_uboot(ctx.profile.id, &image)?;
+    // Strict lane (rtl9617c model): staged = device boot backup + new stage2 (+slots).
+    // The server composes the full boot image, demands it preserves every vendor
+    // region byte-for-byte, demands a known stage1 board, demands a U-Boot banner,
+    // then programs only stage2 + slots (standby slot first) with readback.
+    let base = std::fs::read(stage_path(ctx, "boot_backup")).map_err(|_| io::Error::new(io::ErrorKind::NotFound, "先上传本页下载的 boot 备份（boot_backup）"))?;
+    let read_opt = |n: &str| -> io::Result<Option<Vec<u8>>> { Ok(match std::fs::read(stage_path(ctx, n)) { Ok(v) => Some(v), Err(_) => None }) };
+    let s2 = read_opt("stage2.bin")?;
+    let sa = read_opt("slot0.bin")?;
+    let sb = read_opt("slot1.bin")?;
+    if s2.is_none() && sa.is_none() && sb.is_none() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "至少上传 stage2.bin 或槽镜像"));
+    }
+    let composed = ops::compose_boot(ctx.profile, &base, s2.as_deref(), [sa.as_deref(), sb.as_deref()])?;
     ops::check_kernel(ctx.profile, true)?;
     let (mtd, _) = ops::preflight(ctx.profile, false, true)?;
-    match target.as_str() {
-        "stage2" => {
-            let region = ctx.profile.regions.iter().find(|r| r.name == "stage2").ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "profile 无 stage2 区"))?;
-            if !region.write {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "profile 禁止写 stage2"));
-            }
-            if image.len() as u64 > region.len {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("镜像 {} 字节 > 区域 {}", image.len(), region.len)));
-            }
-            log.push(&format!("写 stage2 @0x{:x} ({} 字节)", region.start, image.len()));
-            ops::write_region(&mtd, region.start, region.len, &image)?;
-            log.push("stage2 已写入并读回校验");
-        }
-        "slot0" | "slot1" => {
-            let idx = if target == "slot0" { 0usize } else { 1usize };
-            let (start, len) = *ctx.profile.slots.get(idx).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "profile 无该槽位"))?;
-            let cap = std::cmp::min(len, ctx.profile.slot_max_bytes);
-            if !ops::region_is_blank(&mtd, start, cap)? {
-                let sha = mtd.hash_region(start, cap)?;
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("槽位 {idx} @0x{start:x} 非空白 (sha {})；厂商板级数据可能在此。要放行请用命令行加 --allow-nonblank-slot", &sha[0..16])));
-            }
-            if image.len() as u64 > cap {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("镜像 {} 字节 > 槽容量 {}", image.len(), cap)));
-            }
-            log.push(&format!("写 slot {idx} @0x{start:x} ({} 字节)", image.len()));
-            ops::write_region(&mtd, start, len, &image)?;
-            log.push(&format!("slot {idx} 已写入并读回校验"));
-        }
-        other => return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("未知目标 {other}"))),
-    }
+    let current = mtd.read(0, base.len())?;
+    ops::preserves_device(ctx.profile, &composed, &current, false)
+        .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
+    ops::flash_regions(ctx.profile, &mtd, &composed, log)?;
+    let _ = query;
     Ok(())
 }
 

@@ -34,6 +34,7 @@ Available profiles: {}"
 struct Args {
     profile: String,
     model: String,
+    base: String,
     out: String,
     manifest: String,
     confirm: String,
@@ -59,6 +60,7 @@ fn parse(argv: &[String]) -> (String, Args) {
     let mut a = Args {
         profile: String::new(),
         model: String::new(),
+        base: String::new(),
         out: String::new(),
         manifest: String::new(),
         confirm: String::new(),
@@ -83,6 +85,7 @@ fn parse(argv: &[String]) -> (String, Args) {
         match flag {
             "--profile" => a.profile = take(),
             "--model" => a.model = take(),
+            "--base" => a.base = take(),
             "--out" => a.out = take(),
             "--manifest" => a.manifest = take(),
             "--confirm" => a.confirm = take(),
@@ -124,14 +127,26 @@ fn parse(argv: &[String]) -> (String, Args) {
 
 
 
+fn profile_ref(args: &Args) -> &'static zx_stock2ubi::profiles::Profile {
+    zx_stock2ubi::profiles::get(&args.model).or_else(|| zx_stock2ubi::profiles::get(&args.profile))
+        .expect("--model <id> required for pack")
+}
+
 fn main() -> io::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let (cmd, args) = parse(&argv);
     if cmd == "pack" {
-        let raw = std::fs::read(&args.stage2)?;
-        let out = ops::pack_uboot(&args.model, &raw)?;
+        // Compose a full boot image from THIS device's backup, replacing stage2
+        // and slots, then attach the ZXB1 header. Mirrors rtl9617c semantics:
+        // the image is bound to the device it was composed from.
+        let base = std::fs::read(&args.base)?;
+        let s2 = if args.stage2.is_empty() { None } else { Some(std::fs::read(&args.stage2)?) };
+        let sa = if args.slot_a.is_empty() { None } else { Some(std::fs::read(&args.slot_a)?) };
+        let sb = if args.slot_b.is_empty() { None } else { Some(std::fs::read(&args.slot_b)?) };
+        let composed = ops::compose_boot(&profile_ref(&args), &base, s2.as_deref(), [sa.as_deref(), sb.as_deref()])?;
+        let out = ops::pack_uboot(&args.model, &composed)?;
         std::fs::write(&args.out, &out)?;
-        println!("packed {} 字节 -> {} (model {}, payload CRC {:08x})", raw.len(), args.out, args.model, zx_stock2ubi::digest::crc32(&raw));
+        println!("packed 整区镜像 {} 字节 -> {} (model {}, CRC {:08x})", composed.len(), args.out, args.model, zx_stock2ubi::digest::crc32(&composed));
         return Ok(());
     }
     let sys = zx_stock2ubi::detect::collect().ok();
@@ -198,6 +213,74 @@ fn main() -> io::Result<()> {
             }
         }
         "backup" => ops::cmd_backup(profile, &args.out, &args.only)?,
+        "serve" => {
+            let staging = if args.staging.is_empty() { "/var/tmp/zx-stage".to_string() } else { args.staging.clone() };
+            let listen = if args.listen.is_empty() { "0.0.0.0:3333".to_string() } else { args.listen.clone() };
+            println!("{header}");
+            web::run(profile, &listen, &staging, &header)?;
+            return Ok(());
+        }
+        "hash" => {
+            let (mtd, _) = ops::preflight(profile, args.allow_unknown, false)?;
+            for region in profile.regions {
+                let sha = mtd.hash_region(region.start, region.len)?;
+                let known = region.factory_sha256.contains(&sha.as_str());
+                println!("{:<14} 0x{:07x}+0x{:x} write={} {} sha={}", region.name, region.start, region.len, region.write, if known { "KNOWN" } else { "UNKNOWN" }, sha);
+            }
+        }
+        "env-dump" => {
+            // read-only: never gate on fingerprints
+            let (mtd, _) = ops::preflight(profile, args.allow_unknown, false)?;
+            let blob = env::EnvBlob::read(&mtd, profile)?;
+            for (k, v) in &blob.pairs {
+                println!("{k}={v}");
+            }
+        }
+        "env-set" => {
+            if args.confirm != "ENV" {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing: pass --confirm ENV to write the environment"));
+            }
+            if !args.manifest.is_empty() { ops::verify_manifest(&args.manifest, &mtd::discover()?)?; }
+            ops::check_kernel(profile, !args.ignore_kernel_version)?;
+            let (mtd, _) = ops::preflight(profile, args.allow_unknown, true)?;
+            let mut blob = env::EnvBlob::read(&mtd, profile)?;
+            for (k, v) in &args.sets {
+                println!("set {k} = {v} (was {})", blob.get(k).unwrap_or("<unset>"));
+                blob.set(k, v);
+            }
+            let size = profile.env_regions[0].1 as usize;
+            let image = blob.serialize(size, profile.env_format, &blob.header_bytes);
+            match profile.env_format {
+                "crc32-le" => println!("env format crc32-le: CRC recomputed"),
+                other => println!("env format {other}: vendor header {} preserved verbatim", blob.header_bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()),
+            }
+            for (start, len) in profile.env_regions {
+                ops::write_region(&mtd, *start, *len, &image)?;
+            }
+            println!("environment written to {} copy/copies and readback verified", profile.env_regions.len());
+        }
+        "flash" => {
+            if args.confirm != "FLASH" {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing: pass --confirm FLASH to erase and write"));
+            }
+            if args.base.is_empty() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "需要 --base <本机 boot 备份>（整区镜像，本页/backup 下载）"));
+            }
+            ops::check_kernel(profile, !args.ignore_kernel_version)?;
+            let (mtd, _) = ops::preflight(profile, args.allow_unknown, true)?;
+            let base = std::fs::read(&args.base)?;
+            let s2 = if args.stage2.is_empty() { None } else { Some(std::fs::read(&args.stage2)?) };
+            let sa = if args.slot_a.is_empty() { None } else { Some(std::fs::read(&args.slot_a)?) };
+            let sb = if args.slot_b.is_empty() { None } else { Some(std::fs::read(&args.slot_b)?) };
+            let composed = ops::compose_boot(profile, &base, s2.as_deref(), [sa.as_deref(), sb.as_deref()])?;
+            let current = mtd.read(0, base.len())?;
+            ops::preserves_device(profile, &composed, &current, args.allow_unknown)
+                .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
+            let log = zx_stock2ubi::ops::Log::new();
+            ops::flash_regions(profile, &mtd, &composed, &log)?;
+            println!("{}", log.take());
+            println!("boot 分区写入完成且读回校验；重启后由新 stage2 接管（stage1 与厂商区域未动）");
+        }
         "serve" => {
             let staging = if args.staging.is_empty() { "/var/tmp/zx-stage".to_string() } else { args.staging.clone() };
             let listen = if args.listen.is_empty() { "0.0.0.0:3333".to_string() } else { args.listen.clone() };

@@ -44,8 +44,9 @@ footer{padding:12px;text-align:center;font-size:12.5px;border-top:1px solid #dfe
 
 <section>
   <h2>刷入第三方 U-Boot（只动 {{BOOT}} 的 stage2 / 空闲槽位）</h2>
-  <p class="hint">刷写唯一涉及的分区就是 <b>{{BOOT}}</b>：只写 stage2 与空闲槽位，stage1 与厂商标记只读的区域永不动。其他分区本工具一概不碰——重建 UBI 等是第三方 U-Boot 起来之后的事。</p>
+  <p class="hint">严格校验（照 rtl9617c/an758x 模式）：服务端用你的 boot 备份与设备现内容<b>逐字节核对</b>——镜像必须与本机自洽（stage1 与厂商区域一字不差）、stage1 指纹必须是收录过的已知板子、stage2 内必须能发现 U-Boot 标志，任何一条不满足直接拒写。写入只发生在 stage2 与槽位（备用槽先写），逐擦除块读回校验。其他分区一概不碰。</p>
   <div class="row">
+    <div><label>本机 boot 备份（本页"整片下载"得到的 {{BOOT}}，服务端与设备逐字节核对）</label><input type="file" id="boot_backup"></div>
     <div><label>stage2 镜像（第三方 U-Boot 主体）</label><input type="file" id="stage2.bin"></div>
     <div><label>slot0 镜像（可选，双槽 A）</label><input type="file" id="slot0.bin"></div>
     <div><label>slot1 镜像（可选，双槽 B）</label><input type="file" id="slot1.bin"></div>
@@ -91,8 +92,10 @@ async function flash(){
   for(const n of ['stage2.bin','slot0.bin','slot1.bin']){
     const f=files(n); if(f){ box.textContent+=(await post('/api/stage?name='+n,f))+'\n'; }
   }
-  const target = files('stage2.bin') ? 'stage2' : (files('slot0.bin')?'slot0':'slot1');
-  const r=await post('/api/flash?target='+target+'&confirm='+encodeURIComponent(document.getElementById('cf').value));
+  const b=files('boot_backup');
+  if(!b){box.className='bad';box.textContent='缺少文件：boot_backup（本页整片下载的 {{BOOT}}）';return;}
+  box.textContent+=(await post('/api/stage?name=boot_backup',b))+'\n';
+  const r=await post('/api/flash?confirm='+encodeURIComponent(document.getElementById('cf').value));
   box.className=r.includes('拒绝')?'bad':'ok';box.textContent+='\n'+r;
 }
 async function env(){
