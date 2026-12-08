@@ -158,6 +158,12 @@ fn main() -> io::Result<()> {
             println!("family {} · boot 分区 {} · env 格式 {} · 擦除 {}", profile.family, profile.boot_partition, profile.env_format, profile.erase_bytes);
             println!("protected: {}", profile.protected_partitions.join(", "));
             for (n, s) in profile.mtd_signature { println!("  sig {n:<16} 0x{s:08x}"); }
+            if let Some(s) = &sys {
+                println!("实测分区表（用于签名收录）:");
+                for (n, sz, es) in &s.partitions {
+                    println!("  {n:<16} size 0x{sz:08x} erase 0x{es:x}");
+                }
+            }
         }
         "probe" => {
             let parts = mtd::discover()?;
