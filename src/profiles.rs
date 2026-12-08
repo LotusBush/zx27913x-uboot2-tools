@@ -93,8 +93,8 @@ pub const G7615V1: Profile = Profile {
     protected_partitions: &["parameter tags", "wlan", "framework", "framework1", "dbus", "others"],
     stage2_banner: "U-Boot 2016.01-rc3",
     env_format: "crc32-le",
-    mtd_signature: &[], // not captured from device yet; detection falls back to stage1 fingerprint
-    kernel_release: "4.19.135",
+    mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x300000), ("others", 0x200000), ("parameter tags", 0x400000), ("wlan", 0x400000), ("usercfg", 0x800000), ("framework", 0x1000000), ("framework1", 0x1000000), ("dbus", 0x200000), ("kernel1", 0x3000000), ("kernel2", 0x3000000), ("plugin_data", 0x6800000), ("rootfs1", 0x2420000), ("rootfs2", 0x2ac0000)], // live sysinfo 2026-12-08
+    kernel_release: "4.19.136", // live sysinfo 2026-12-08 (was 4.19.135)
 };
 
  
