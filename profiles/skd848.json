@@ -1,0 +1,79 @@
+{
+  "profile_id": "skd848",
+  "title": "SK-D848 (ZTE ZX279131, aarch64 dual A53, 512 MiB RAM, 256 MiB SPI-NAND)",
+  "verified_from": "live full-chip dump 2026-12-08 (/home/work/tmp/zx27913x/skd848, mtd0.bin = 256 MiB)",
+  "soc": "ZX279131",
+  "arch": "aarch64",
+  "erase_bytes": 131072,
+  "flash_bytes": 268435456,
+  "mtd0_is_whole_flash": true,
+  "memory": { "ram": "0x80000000 + 0x20000000 (512 MiB)", "iram": "0x00200000 + 0x100000 (zte,iram)" },
+  "cpu": { "cores": 2, "enable_method": "psci", "psci_method": "smc",
+    "fn_ids": { "cpu_suspend": "0xc4000001", "cpu_off": "0x84000002", "cpu_on": "0xc4000003", "sys_poweroff": "0x84000008", "sys_reset": "0x84000009" } },
+  "uboot_mtd": { "name": "u-boot", "mtd": 1, "size_bytes": 2097152,
+    "sha256": "a94699b9b27e002a0ac7aa42758caf68c2137f275c6863ec6c0180387301a437" },
+  "uboot_internal_layout": {
+    "stage1": { "blocks": [0], "offset": "0x000000", "size_bytes": 131072, "write": false,
+      "sha256": "04f96e65b46eb1cbff48222a8a30c82080c9458dbe07ddce8a29f12861d37b6b",
+      "note": "head 0c000014 1f2003d5 00000088 ... (no literal 'BTL' here)" },
+    "stage2": { "blocks": [1, 2], "offset": "0x020000", "size_bytes": 262144, "write": true,
+      "sha256": "bd0b2798869450eb536d4bdfb3f71fa00531ef1e2bc4476941faee0da706cb9d",
+      "banner": "U-Boot 2016.01-rc3+ (Nov 20 2021 - 14:37:49 +0800) @0x45fa8",
+      "nonff_bytes_observed": [127692, 99556],
+      "signature_gate_strings": "NONE (no RSA Verify / nocheck / NotCheckSign)" },
+    "slot_area": { "blocks": [3, 4, 5, 6, 7, 8, 9, 10, 11], "offset": "0x060000", "size_bytes": 1179648,
+      "write": true, "note": "all 0xFF = 1.5 MiB free, biggest slot area of the three devices" },
+    "env": { "blocks": [12], "offset": "0x180000", "size_bytes": 131072, "write": true,
+      "sha256": "21c04cd890bfcca6ede441163454fce011c5fb3138a29b5f72a0f76f51bd2ac2",
+      "note": "single copy; blocks 13-15 are 0xFF (no redundant env)" }
+  },
+  "env_snapshot": {
+    "baudrate": "115200",
+    "bootcmd": "setenv bootargs console=ttyAMA0,115200n8   earlyprintk=pl011,0x10d0d000 swiotlb=128 rdinit=/sbin/init flash=spi mem=$(memsize);bootm 0x880001e0;",
+    "bootdelay": "2",
+    "console": "ttyAMA0,115200n8",
+    "memsize": "512M",
+    "ver": "U-Boot 2016.01-rc3+ (Nov 20 2021 - 14:37:49 +0800)",
+    "versioninfo": "U-Boot 1.0.0 20211120144244 0x200000 0x0 0x83 0x82",
+    "fwmagic": "7170988f41815c913e8b662eb40bf2f3",
+    "ethaddr": "34:AA:31:FE:E9:90",
+    "serverip": "192.168.1.101"
+  },
+  "partitions_by_real_offset": [
+    { "mtd": 1, "name": "u-boot", "offset": "0x00000000", "size": "0x00200000", "factory_only": false },
+    { "mtd": 3, "name": "kernel0", "offset": "0x00200000", "size": "0x02000000", "factory_only": false },
+    { "mtd": 6, "name": "kernel1", "offset": "0x02200000", "size": "0x02000000", "factory_only": false },
+    { "mtd": 7, "name": "others", "offset": "0x04200000", "size": "0x00600000", "factory_only": false },
+    { "mtd": 2, "name": "parameter tags", "offset": "0x04800000", "size": "0x00400000", "factory_only": true },
+    { "mtd": 5, "name": "usercfg", "offset": "0x04C00000", "size": "0x00800000", "factory_only": false },
+    { "mtd": 4, "name": "middleware", "offset": "0x05400000", "size": "0x00400000", "factory_only": true },
+    { "mtd": 8, "name": "wlan", "offset": "0x05800000", "size": "0x00400000", "factory_only": true },
+    { "mtd": 9, "name": "phoneapp", "offset": "0x05C00000", "size": "0x00200000", "factory_only": true },
+    { "mtd": 13, "name": "phoneapp1", "offset": "0x05E00000", "size": "0x00200000", "factory_only": true },
+    { "mtd": 10, "name": "osgi", "offset": "0x06000000", "size": "0x01E00000", "factory_only": false },
+    { "mtd": 12, "name": "osgi1", "offset": "0x07E00000", "size": "0x01E00000", "factory_only": false },
+    { "mtd": 11, "name": "plugin_data", "offset": "0x09C00000", "size": "0x06000000", "factory_only": false },
+    { "mtd": 14, "name": "awifi", "offset": "0x0FC00000", "size": "0x00400000", "factory_only": true }
+  ],
+  "partition_note": "累加正好 0x10000000；偏移顺序与 SG350H 完全同构（同族分区骨架），只差最后一块是 awifi 4 MiB 而不是 GN25L95_datas 1 MiB。",
+  "kernel_image_findings": {
+    "container": "kernel0 = 480 B 厂商头 + 标准 FIT @ 0x1E0（明文，可解包，与 SG350H 相同）",
+    "images": {
+      "kernel_A53": "gzip 3,888,773 B, load/entry 0x80080000",
+      "fdt_131G": "8,531 B 平 DTB（小 DTB，含 psci=smc 函数号）",
+      "initramfs_131G": "gzip 24,064,011 B"
+    },
+    "boot_target": "bootm 0x880001e0（无 conf@ 配置节点，直接引导 FIT）"
+  },
+  "dtb_findings": {
+    "model": "ZTE 131G / compatible zte,131g",
+    "shared_with_zx279133": ["memory@80000000 512MiB", "iram@0x00200000 len 0x100000", "spifc@0x10d0f000 len 0x40000", "mdio@14f01000", "mdio@14f02000", "pl011 uart @0x10d0d000 (okay) / @0x10d0e000"],
+    "differs_from_zx279133": { "nand": "nand@01080000 (133 是 nand@01000000)", "pp": "pp@18000000 zte,zx279131-pp", "interrupt_controller": "interrupt-controller@00500000", "psci": "method=smc 且显式给出 cpu_on=0xc4000003 等函数号" },
+    "uart_for_earlyprintk": "0x10d0d000（与 env 里 earlyprintk=pl011,0x10d0d000 一致）"
+  },
+  "write_gates": {
+    "refuse_locked_flag": true,
+    "whitelist_blocks_in_mtd1": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    "protected_blocks_in_mtd1": [0]
+  }
+}
