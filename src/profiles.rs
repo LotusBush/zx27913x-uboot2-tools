@@ -78,8 +78,32 @@ pub const G7615V1: Profile = Profile {
     stage2_banner: "U-Boot 2016.01-rc3",
 };
 
+ 
+pub const SKD848: Profile = Profile {
+    id: "skd848",
+    title: "SK-D848 (ZX279131)",
+    soc: "ZX279131",
+    erase_bytes: 131072,
+    boot_partition: "u-boot",
+    regions: &[
+        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false,
+                 factory_sha256: "04f96e65b46eb1cbff48222a8a30c82080c9458dbe07ddce8a29f12861d37b6b" },
+        Region { name: "stage2", start: 0x020000, len: 0x40000, write: true,
+                 factory_sha256: "bd0b2798869450eb536d4bdfb3f71fa00531ef1e2bc4476941faee0da706cb9d" },
+        Region { name: "slot_area", start: 0x060000, len: 0x120000, write: true, factory_sha256: "" },
+        Region { name: "env", start: 0x180000, len: 0x20000, write: true,
+                 factory_sha256: "21c04cd890bfcca6ede441163454fce011c5fb3138a29b5f72a0f76f51bd2ac2" },
+    ],
+    env_regions: &[(0x180000, 0x20000)],
+    slot_area: (0x060000, 0x120000),
+    slots: &[(0x060000, 0x40000), (0x0A0000, 0x40000)],
+    slot_max_bytes: 0x40000,
+    protected_partitions: &["parameter tags", "wlan", "awifi", "middleware", "phoneapp", "phoneapp1"],
+    stage2_banner: "U-Boot 2016.01-rc3+",
+};
+
 pub fn all() -> &'static [(&'static str, &'static Profile)] {
-    &[("sg350h", &SG350H), ("g7615v1", &G7615V1)]
+    &[("sg350h", &SG350H), ("g7615v1", &G7615V1), ("skd848", &SKD848)]
 }
 
 pub fn get(id: &str) -> Option<&'static Profile> {

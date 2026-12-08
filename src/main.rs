@@ -258,6 +258,15 @@ fn main() -> io::Result<()> {
             }
             println!("preflight: OK (no bytes written)");
         }
+        "probe" => {
+            let parts = mtd::discover()?;
+            let boot = find_boot(profile, &parts)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no boot partition"))?;
+            println!("probing mtd{} '{}'", boot.index, boot.name);
+            let (size, buf) = mtd::probe_memgetinfo(boot.index)?;
+            println!("kernel struct size = {size}");
+            println!("raw: {}", buf.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        }
         "backup" => cmd_backup(profile, &args.out)?,
         "env-dump" => {
             let (mtd, _) = preflight(profile, args.allow_unknown)?;
