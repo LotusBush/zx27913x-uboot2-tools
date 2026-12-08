@@ -23,7 +23,7 @@ const K: [u32; 64] = [
     0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
     0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
     0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b96a84f, 0x682c4f4d,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
@@ -77,7 +77,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
             d = c;
             c = b;
             b = a;
-            a = a.wrapping_add(t1).wrapping_add(t2);
+            a = t1.wrapping_add(t2);
         }
         h[0] = h[0].wrapping_add(a);
         h[1] = h[1].wrapping_add(b);
@@ -97,4 +97,154 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 
 pub fn sha256_hex(data: &[u8]) -> String {
     sha256(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Streaming SHA-256 so large partitions never need to be held in memory.
+pub struct Sha256 {
+    h: [u32; 8],
+    buf: [u8; 64],
+    buffered: usize,
+    total: u64,
+}
+
+impl Sha256 {
+    pub fn new() -> Self {
+        Self {
+            h: [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19],
+            buf: [0u8; 64],
+            buffered: 0,
+            total: 0,
+        }
+    }
+
+    fn compress(&mut self, chunk: &[u8]) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let mut a = self.h[0]; let mut b = self.h[1]; let mut c = self.h[2]; let mut d = self.h[3];
+        let mut e = self.h[4]; let mut f = self.h[5]; let mut g = self.h[6]; let mut hh = self.h[7];
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g; g = f; f = e; e = d.wrapping_add(t1); d = c; c = b; b = a;
+            a = t1.wrapping_add(t2);
+        }
+        self.h[0] = self.h[0].wrapping_add(a);
+        self.h[1] = self.h[1].wrapping_add(b);
+        self.h[2] = self.h[2].wrapping_add(c);
+        self.h[3] = self.h[3].wrapping_add(d);
+        self.h[4] = self.h[4].wrapping_add(e);
+        self.h[5] = self.h[5].wrapping_add(f);
+        self.h[6] = self.h[6].wrapping_add(g);
+        self.h[7] = self.h[7].wrapping_add(hh);
+    }
+
+    pub fn update(&mut self, mut data: &[u8]) {
+        self.total = self.total.wrapping_add(data.len() as u64);
+        if self.buffered > 0 {
+            let take = std::cmp::min(64 - self.buffered, data.len());
+            self.buf[self.buffered..self.buffered + take].copy_from_slice(&data[..take]);
+            self.buffered += take;
+            data = &data[take..];
+            if self.buffered == 64 {
+                let chunk = self.buf;
+                self.compress(&chunk);
+                self.buffered = 0;
+            }
+        }
+        let mut chunks = data.chunks_exact(64);
+        for chunk in &mut chunks {
+            self.compress(chunk);
+        }
+        let rest = chunks.remainder();
+        self.buf[..rest.len()].copy_from_slice(rest);
+        self.buffered = rest.len();
+    }
+
+    pub fn finalize(self) -> [u8; 32] {
+        let bits = self.total * 8;
+        let mut me = self;
+        let pad_len = if me.buffered < 56 { 56 - me.buffered } else { 120 - me.buffered };
+        let mut pad = vec![0u8; pad_len + 8];
+        pad[0] = 0x80;
+        pad[pad_len..pad_len + 8].copy_from_slice(&bits.to_be_bytes());
+        me.update_raw(&pad);
+        let mut out = [0u8; 32];
+        for i in 0..8 {
+            out[i * 4..i * 4 + 4].copy_from_slice(&me.h[i].to_be_bytes());
+        }
+        out
+    }
+
+    /// update() without touching total (padding is not counted as payload)
+    fn update_raw(&mut self, data: &[u8]) {
+        let mut data = data;
+        if self.buffered > 0 {
+            let take = std::cmp::min(64 - self.buffered, data.len());
+            self.buf[self.buffered..self.buffered + take].copy_from_slice(&data[..take]);
+            self.buffered += take;
+            data = &data[take..];
+            if self.buffered == 64 {
+                let chunk = self.buf;
+                self.compress(&chunk);
+                self.buffered = 0;
+            }
+        }
+        let mut chunks = data.chunks_exact(64);
+        for chunk in &mut chunks {
+            self.compress(chunk);
+        }
+        let rest = chunks.remainder();
+        self.buf[..rest.len()].copy_from_slice(rest);
+        self.buffered = rest.len();
+    }
+
+}
+
+pub fn sha256_hex_streaming(parts: impl Iterator<Item = Vec<u8>>) -> String {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(&p);
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_matches_one_shot() {
+        // NIST vectors
+        const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let mut hs = Sha256::new();
+        hs.update(b"abc");
+        let stream_abc = hs.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        eprintln!("streaming abc = {stream_abc}  one-shot abc = {}  expected {ABC}", sha256_hex(b"abc"));
+        assert_eq!(stream_abc, ABC);
+        assert_eq!(sha256_hex(b"abc"), ABC);
+        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        let mut v = Vec::new();
+        for i in 0..100_000u32 {
+            v.extend_from_slice(&(i as u32).to_le_bytes());
+        }
+        let one = sha256_hex(&v);
+        let mut h = Sha256::new();
+        for chunk in v.chunks(777) {
+            h.update(chunk);
+        }
+        let stream = h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(one, stream);
+        assert_eq!(crc32(b"123456789"), 0xcbf43926);
+    }
 }
