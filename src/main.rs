@@ -310,7 +310,8 @@ fn main() -> io::Result<()> {
             }
         }
         "env-dump" => {
-            let (mtd, _) = preflight(profile, args.allow_unknown, true)?;
+            // read-only: never gate on fingerprints
+            let (mtd, _) = preflight(profile, args.allow_unknown, false)?;
             let blob = env::EnvBlob::read(&mtd, profile)?;
             for (k, v) in &blob.pairs {
                 println!("{k}={v}");
@@ -328,7 +329,11 @@ fn main() -> io::Result<()> {
                 blob.set(k, v);
             }
             let size = profile.env_regions[0].1 as usize;
-            let image = blob.serialize(size);
+            let image = blob.serialize(size, profile.env_format, &blob.header_bytes);
+            match profile.env_format {
+                "crc32-le" => println!("env format crc32-le: CRC recomputed"),
+                other => println!("env format {other}: vendor header {} preserved verbatim", blob.header_bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()),
+            }
             for (start, len) in profile.env_regions {
                 write_region(&mtd, *start, *len, &image)?;
             }

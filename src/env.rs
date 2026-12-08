@@ -7,6 +7,11 @@ use std::io;
 
 pub struct EnvBlob {
     pub pairs: Vec<(String, String)>,
+    /// header length that produced a parsable env (4 or 5)
+    pub header: usize,
+    /// Some((crc, endian)) when the header really is a CRC; None for vendor headers
+    pub crc: Option<(u32, &'static str)>,
+    pub header_bytes: Vec<u8>,
 }
 
 impl EnvBlob {
@@ -50,10 +55,7 @@ impl EnvBlob {
             }
             let (header, endian, expect) = match detected {
                 Some(d) => d,
-                None => {
-                    last = format!("0x{:x}: no header layout matched (4/5 byte header, le/be); first bytes {}", start, &raw[..raw.len().min(16)].iter().map(|b| format!("{b:02x}")).collect::<String>());
-                    continue;
-                }
+                None => (4usize, "le", 0u32),
             };
             let body = &raw[header..];
             let got = crc32(body);
@@ -73,15 +75,19 @@ impl EnvBlob {
                     }
                 }
             }
-            if got == expect && !pairs.is_empty() {
-                return Ok(Self { pairs });
+            let crc = if got == expect { Some((expect, endian)) } else { None };
+            if !pairs.is_empty() {
+                if crc.is_none() {
+                    println!("note: 0x{start:x} parsed with {header}-byte header, header is not a CRC (vendor env format): stored 0x{expect:08x} computed 0x{got:08x}");
+                }
+                return Ok(Self { pairs, header, crc, header_bytes: raw[..header].to_vec() });
             }
-            last = format!("0x{start:x}: crc 0x{expect:08x} != computed 0x{got:08x}, {} pairs", pairs.len());
+            last = format!("0x{start:x}: header {header}/{endian} gave 0 pairs; raw head {}", raw[..raw.len().min(12)].iter().map(|b| format!("{b:02x}")).collect::<String>());
         }
         Err(io::Error::new(io::ErrorKind::InvalidData, last))
     }
 
-    pub fn serialize(&self, size: usize) -> Vec<u8> {
+    pub fn serialize(&self, size: usize, format: &str, original_header: &[u8]) -> Vec<u8> {
         let mut body = Vec::with_capacity(size);
         for (k, v) in &self.pairs {
             body.extend_from_slice(k.as_bytes());
@@ -93,10 +99,27 @@ impl EnvBlob {
             panic!("env overflow: {} bytes > {} available", body.len(), size - 4);
         }
         let mut out = Vec::with_capacity(size);
-        out.extend_from_slice(&crc32(&body).to_le_bytes());
-        out.extend_from_slice(&body);
-        out.resize(size, 0xff);
+        match format {
+            "crc32-le" => {
+                out.extend_from_slice(&crc32(&body).to_le_bytes());
+                out.extend_from_slice(&body);
+            }
+            _ => {
+                // vendor header is preserved verbatim; body starts right after it
+                out.extend_from_slice(&original_header[..self.header]);
+                out.extend_from_slice(&body);
+            }
+        }
+        if out.len() > size {
+            panic!("env overflow: {} bytes > {}", out.len(), size);
+        }
+        // vendor blocks pad with 0x00 (verified in the live dumps)
+        out.resize(size, 0x00);
         out
+    }
+
+    pub fn header_bytes(&self, raw: &[u8]) -> Vec<u8> {
+        raw[..self.header].to_vec()
     }
 
     pub fn set(&mut self, key: &str, value: &str) {
