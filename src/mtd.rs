@@ -43,6 +43,28 @@ const MEMGETINFO: libc::Ioctl = ioc(2, 1, std::mem::size_of::<MtdInfo>());
 const MEMERASE: libc::Ioctl = ioc(1, 2, std::mem::size_of::<EraseReq>());
 const MEMGETBADBLOCK: libc::Ioctl = ioc(1, 11, 8);
 
+/// Probe which struct size the running kernel accepts for MEMGETINFO.
+/// The ioctl number embeds the size, so only the exact kernel size succeeds;
+/// everything else comes back as ENOTTY (errno 25).
+pub fn probe_memgetinfo(index: u32) -> io::Result<(usize, Vec<u8>)> {
+    let raw = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(format!("/dev/mtd{index}"))?;
+    let candidates: [usize; 14] = [40, 44, 48, 52, 56, 60, 64, 68, 72, 80, 88, 96, 104, 112];
+    for size in candidates {
+        let mut buf = vec![0u8; 128];
+        let cmd = ioc(2, 1, size);
+        let rc = unsafe { libc::ioctl(raw.as_raw_fd(), cmd, buf.as_mut_ptr()) };
+        if rc == 0 {
+            return Ok((size, buf));
+        }
+        let e = io::Error::last_os_error();
+        println!("  size {:>3} -> errno {:?}", size, e.raw_os_error());
+    }
+    Err(io::Error::new(io::ErrorKind::Unsupported, "no MEMGETINFO size accepted"))
+}
+
 impl Default for MtdInfo {
     fn default() -> Self {
         unsafe { core::mem::zeroed() }
