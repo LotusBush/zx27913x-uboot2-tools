@@ -60,17 +60,15 @@ footer{text-align:center;font-size:12px;color:#7a8696;padding:8px 0 24px}
 <div id="s1" class="step card on">
   <h2>第一步 · 备份 <span class="pill">刷写前必须完成</span></h2>
   <p class="hint">把每个分区下载到本地保存（建议全部）。刷写只动 <b>{{BOOT}}</b> 的 stage2 与槽位，但完整备份是回滚的唯一保险。</p>
-  <div class="row">
-    <div>
-      <h3>分区（整片下载）</h3>
-      <table><thead><tr><th>设备</th><th>名称</th><th>大小</th><th></th></tr></thead><tbody>{{PARTITIONS}}</tbody></table>
-    </div>
-    <div>
-      <h3>区域（按偏移下载）</h3>
-      <table><thead><tr><th>区域</th><th>偏移+长度</th><th>权限</th><th></th></tr></thead><tbody>{{REGIONS}}</tbody></table>
-      <button class="gray" style="margin-top:10px" onclick="scan()">读取现场指纹 / 空白检查</button>
-      <pre id="scan"></pre>
-    </div>
+  <div class="tabs" style="margin:10px 0">
+    <button id="pt" class="on" onclick="tab('p')">分区</button>
+    <button id="rt" onclick="tab('r')">区域（boot 内偏移）</button>
+  </div>
+  <div id="ptab">
+    <table><thead><tr><th>设备</th><th>名称</th><th>大小</th><th>擦除块</th><th>物理偏移</th><th>权限</th><th></th></tr></thead><tbody>{{PARTITIONS}}</tbody></table>
+  </div>
+  <div id="rtab" style="display:none">
+    <table><thead><tr><th>区域</th><th>偏移 + 长度</th><th>大小</th><th>权限</th><th></th></tr></thead><tbody>{{REGIONS}}</tbody></table>
   </div>
   <p style="text-align:right;margin-top:14px">
     <button class="act" onclick="askNext()">下一步 →</button>
@@ -134,18 +132,14 @@ function go(n){
 function askNext(){document.getElementById('mask').style.display='flex';}
 function closeDlg(){document.getElementById('mask').style.display='none';}
 function confirmNext(){closeDlg();document.getElementById('t2').disabled=false;document.getElementById('t3').disabled=false;go(2);}
+function tab(t){
+  document.getElementById('ptab').style.display = t==='p'?'':'none';
+  document.getElementById('rtab').style.display = t==='r'?'':'none';
+  document.getElementById('pt').className = t==='p'?'on':'';
+  document.getElementById('rt').className = t==='r'?'on':'';
+}
 function files(id){const i=document.getElementById(id);return i.files[0]||null;}
 async function post(url,body){const r=await fetch(url,{method:'POST',body:body||''});return await r.text();}
-async function scan(){
-  const box=document.getElementById('scan');box.textContent='扫描中…';
-  const r=await fetch('/api/regions');
-  if(!r.headers.get('content-type').includes('json')){box.className='bad';box.textContent=await r.text();return;}
-  const d=await r.json();let t='';
-  for(const x of d.regions){
-    t+=`${x.name.padEnd(14)} ${x.start}+${x.len} ${x.write?'可写':'只读'} sha=${x.sha256.slice(0,16)} ${x.known?'已知':'未知'}${x.blank?' [空白]':''}\n`;
-  }
-  box.className='';box.textContent=t;
-}
 async function flash(){
   const box=document.getElementById('flashlog');box.textContent='';
   const b=files('boot_backup');

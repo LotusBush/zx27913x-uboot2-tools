@@ -58,22 +58,42 @@ pub fn collect() -> io::Result<SysInfo> {
     Ok(SysInfo { partitions, kernel, mem_kib, mem_hw_kib, cpu_line })
 }
 
-/// /proc/device-tree/memory@*/reg -> size of the physical DRAM bank(s).
+/// /proc/device-tree memory@ nodes -> physical DRAM bytes.
+/// Honors #address-cells/#size-cells from the root (the family mixes 32-bit and
+/// 64-bit cell layouts, and boards with several memory@ banks must sum banks,
+/// not every 32-bit word).
 fn detect_hw_mem() -> Option<u64> {
+    let cells = |name: &str| -> u64 {
+        std::fs::read(format!("/proc/device-tree/{name}"))
+            .ok()
+            .filter(|v| v.len() == 4)
+            .map(|v| u32::from_be_bytes([v[0], v[1], v[2], v[3]]) as u64)
+            .unwrap_or(2)
+    };
+    let ac = cells("#address-cells");
+    let sc = cells("#size-cells");
+    let stride = (ac + sc) * 4;
+    if stride == 0 {
+        return None;
+    }
     let entries = std::fs::read_dir("/proc/device-tree").ok()?;
     let mut total = 0u64;
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if !name.starts_with("memory@") {
+        if !name.starts_with("memory@") && name != "memory" {
             continue;
         }
-        let reg = std::fs::read(e.path().join("reg")).ok()?;
-        // 32-bit cells on this family: [addr u32][size u32], big endian, banks sum.
+        let Ok(reg) = std::fs::read(e.path().join("reg")) else { continue };
         let mut i = 0usize;
-        while i + 8 <= reg.len() {
-            let size = u32::from_be_bytes([reg[i + 4], reg[i + 5], reg[i + 6], reg[i + 7]]) as u64;
+        while i + stride as usize <= reg.len() {
+            // size = last sc cells of the entry, big endian.
+            let mut size = 0u64;
+            let base = i + (ac as usize) * 4;
+            for c in 0..sc as usize {
+                size = (size << 8) | reg[base + c] as u64;
+            }
             total += size;
-            i += 8;
+            i += stride as usize;
         }
     }
     if total > 0 {

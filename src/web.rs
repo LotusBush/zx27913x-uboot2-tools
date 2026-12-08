@@ -145,6 +145,14 @@ fn stage_path(ctx: &Ctx, name: &str) -> String {
     format!("{}/{}", ctx.staging, sanitize(name))
 }
 
+fn human(bytes: u64) -> String {
+    if bytes >= 1048576 {
+        format!("{:.2} MiB", bytes as f64 / 1048576.0)
+    } else {
+        format!("{} KiB", bytes / 1024)
+    }
+}
+
 fn boot_partition(profile: &Profile) -> io::Result<Mtd> {
     let parts = mtd::discover()?;
     let p = parts
@@ -163,19 +171,19 @@ fn handle(mut stream: TcpStream, ctx: &Ctx) -> io::Result<()> {
             let mut rows = String::new();
             if let Ok(parts) = mtd::discover() {
                 for part in &parts {
-                    let protected = ctx.profile.protected_partitions.contains(&part.name.as_str());
+                    let ro = ctx.profile.protected_partitions.contains(&part.name.as_str());
                     rows.push_str(&format!(
-                        "<tr><td>mtd{}</td><td>{}</td><td>0x{:x}</td><td><a href=\"/backup/mtd/{}\">{}</a></td></tr>",
-                        part.index, part.name.replace('<', "&lt;"), part.size, part.index,
-                        if protected { "下载（只读）" } else { "下载" }
+                        "<tr><td>mtd{}</td><td>{}</td><td>{}</td><td>{} KiB</td><td>0x{:08x}</td><td><span class=\"{}\">{}</span></td><td><a href=\"/backup/mtd/{}\">下载</a></td></tr>",
+                        part.index, part.name.replace('<', "&lt;"), human(part.size), part.erase_size / 1024,
+                        part.offset.unwrap_or(0), if ro { "bad" } else { "ok" }, if ro { "只读" } else { "可写" }, part.index
                     ));
                 }
             }
             let mut regions = String::new();
             for r in ctx.profile.regions {
                 regions.push_str(&format!(
-                    "<tr><td>{}</td><td>0x{:x}+0x{:x}</td><td>{}</td><td><a href=\"/backup/region/{}\">下载</a></td></tr>",
-                    r.name, r.start, r.len, if r.write { "可写" } else { "只读" }, r.name
+                    "<tr><td>{}</td><td>0x{:x} + 0x{:x}</td><td>{}</td><td><span class=\"{}\">{}</span></td><td><a href=\"/backup/region/{}\">下载</a></td></tr>",
+                    r.name, r.start, r.len, human(r.len), if r.write { "ok" } else { "bad" }, if r.write { "可写" } else { "只读" }, r.name
                 ));
             }
             let page = PAGE
