@@ -282,10 +282,12 @@ fn scan_regions(profile: &Profile, log: &Log) -> io::Result<String> {
 /// other partition belongs to the third-party u-boot world after a successful
 /// flash - not this tool's business. No manifest gate on the browser flow.
 fn do_flash(ctx: &Ctx, query: &str, log: &Log) -> io::Result<()> {
+    // Brick guard FIRST: the uploaded image must carry a ZXB1 header naming THIS model.
+    let target = q(query, "target");
+    let image = std::fs::read(stage_path(ctx, &format!("{target}.bin"))).map_err(|_| io::Error::new(io::ErrorKind::NotFound, format!("没有上传 {target} 镜像")))?;
+    let image = ops::unpack_uboot(ctx.profile.id, &image)?;
     ops::check_kernel(ctx.profile, true)?;
     let (mtd, _) = ops::preflight(ctx.profile, false, true)?;
-    let target = q(query, "target");
-    let image = std::fs::read(stage_path(ctx, &format!("{target}.bin"))).map_err(|_| io::Error::new(io::ErrorKind::NotFound, format!("没有上传 {target} 镜像（第二步先上传）")))?;
     match target.as_str() {
         "stage2" => {
             let region = ctx.profile.regions.iter().find(|r| r.name == "stage2").ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "profile 无 stage2 区"))?;

@@ -17,10 +17,11 @@ fn usage() -> ! {
   zx-stock2ubi check  --profile <id> [--allow-unknown]\n\
   zx-stock2ubi backup --profile <id> --out <dir> [--only mtd0,mtd1,...]\n\
   zx-stock2ubi env-dump --profile <id>\n\
-  zx-stock2ubi env-set  --profile <id> --set KEY=VALUE [--set ...] --manifest <file> --confirm ENV\n\
+  zx-stock2ubi env-set  --profile <id> --set KEY=VALUE [--set ...] --confirm ENV\n\
   zx-stock2ubi serve  --profile <id> [--listen 0.0.0.0:3333] [--staging-dir /var/tmp/zx-stage]   (browser UI: back up, then flash)
   zx-stock2ubi flash  --profile <id> --stage2 <file> [--slot-a <file> --slot-b <file>]\n\
-                 --manifest <file> --confirm FLASH\n\
+                 [--allow-unknown for headerless images]\n\
+  zx-stock2ubi pack   --model <id> --stage2 <raw.bin> --out <packed.bin>   (adds ZXB1 model header)\n\
 \n\
 Available profiles: {}"
         ,
@@ -32,6 +33,7 @@ Available profiles: {}"
 
 struct Args {
     profile: String,
+    model: String,
     out: String,
     manifest: String,
     confirm: String,
@@ -50,13 +52,13 @@ struct Args {
 fn parse(argv: &[String]) -> (String, Args) {
     // Bare invocation follows the ecosystem pattern (an758x / rtl9617c tools):
     // auto-detect the machine and go straight to the web UI on :3333.
-    let bare = argv.is_empty();
     let cmd = match argv.first() {
         Some(c) => c.clone(),
         None => "serve".to_string(),
     };
     let mut a = Args {
         profile: String::new(),
+        model: String::new(),
         out: String::new(),
         manifest: String::new(),
         confirm: String::new(),
@@ -80,6 +82,7 @@ fn parse(argv: &[String]) -> (String, Args) {
         };
         match flag {
             "--profile" => a.profile = take(),
+            "--model" => a.model = take(),
             "--out" => a.out = take(),
             "--manifest" => a.manifest = take(),
             "--confirm" => a.confirm = take(),
@@ -124,6 +127,13 @@ fn parse(argv: &[String]) -> (String, Args) {
 fn main() -> io::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let (cmd, args) = parse(&argv);
+    if cmd == "pack" {
+        let raw = std::fs::read(&args.stage2)?;
+        let out = ops::pack_uboot(&args.model, &raw)?;
+        std::fs::write(&args.out, &out)?;
+        println!("packed {} 字节 -> {} (model {}, payload CRC {:08x})", raw.len(), args.out, args.model, zx_stock2ubi::digest::crc32(&raw));
+        return Ok(());
+    }
     let sys = zx_stock2ubi::detect::collect().ok();
     let (profile, notes) = if !args.profile.is_empty() {
         (profiles::get(&args.profile)
@@ -215,7 +225,7 @@ fn main() -> io::Result<()> {
             if args.confirm != "ENV" {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing: pass --confirm ENV to write the environment"));
             }
-            ops::verify_manifest(&args.manifest, &mtd::discover()?)?;
+            if !args.manifest.is_empty() { ops::verify_manifest(&args.manifest, &mtd::discover()?)?; }
             ops::check_kernel(profile, !args.ignore_kernel_version)?;
             let (mtd, _) = ops::preflight(profile, args.allow_unknown, true)?;
             let mut blob = env::EnvBlob::read(&mtd, profile)?;
@@ -238,11 +248,12 @@ fn main() -> io::Result<()> {
             if args.confirm != "FLASH" {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing: pass --confirm FLASH to erase and write"));
             }
-            ops::verify_manifest(&args.manifest, &mtd::discover()?)?;
+            if !args.manifest.is_empty() { ops::verify_manifest(&args.manifest, &mtd::discover()?)?; }
             ops::check_kernel(profile, !args.ignore_kernel_version)?;
             let (mtd, _) = ops::preflight(profile, args.allow_unknown, true)?;
             if !args.stage2.is_empty() {
                 let data = std::fs::read(&args.stage2)?;
+                let data = if args.allow_unknown { data } else { ops::unpack_uboot(profile.id, &data)? };
                 let region = profile.regions.iter().find(|r| r.name == "stage2")
                     .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "profile has no stage2 region"))?;
                 if !region.write {
@@ -259,6 +270,7 @@ fn main() -> io::Result<()> {
                     continue;
                 }
                 let data = std::fs::read(path)?;
+                let data = if args.allow_unknown { data } else { ops::unpack_uboot(profile.id, &data)? };
                 let (start, len) = *profile.slots.get(idx).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "profile has no such slot"))?;
                 if !ops::region_is_blank(&mtd, start, std::cmp::min(len, profile.slot_max_bytes))? {
                     if !args.allow_nonblank_slot {

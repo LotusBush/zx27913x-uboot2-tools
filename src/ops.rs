@@ -239,3 +239,51 @@ pub fn write_region(mtd: &Mtd, start: u64, len: u64, data: &[u8]) -> io::Result<
     }
     Ok(())
 }
+
+/// Brick guard for the flash lane: every U-Boot image we publish carries a 32-byte
+/// 32-byte header (magic ZXB1 + model id + length + CRC32 of the payload). Flashing only
+/// accepts an image whose header names THIS machine. Raw images without a header
+/// are rejected unless the operator explicitly passes --allow-unknown.
+pub const UBOOT_MAGIC: &[u8; 4] = b"ZXB1";
+
+pub fn pack_uboot(model: &str, raw: &[u8]) -> io::Result<Vec<u8>> {
+    if model.len() > 15 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "model id too long"));
+    }
+    let mut out = Vec::with_capacity(32 + raw.len());
+    out.extend_from_slice(UBOOT_MAGIC);
+    let mut id = [0u8; 16];
+    id[..model.len()].copy_from_slice(model.as_bytes());
+    out.extend_from_slice(&id);
+    out.extend_from_slice(&1u16.to_le_bytes()); // header version
+    out.extend_from_slice(&0u16.to_le_bytes()); // flags
+    out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+    out.extend_from_slice(&crate::digest::crc32(raw).to_le_bytes());
+    out.extend_from_slice(raw);
+    Ok(out)
+}
+
+pub fn unpack_uboot(expected_model: &str, data: &[u8]) -> io::Result<Vec<u8>> {
+    if data.len() < 32 || &data[..4] != UBOOT_MAGIC {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,
+            "镜像无 ZXB1 机型头：拒绝写入（防变砖）。请先用 zx-stock2ubi pack --model <机型> 打包"));
+    }
+    let id = &data[4..20];
+    let id = std::str::from_utf8(&id[..id.iter().position(|&c| c == 0).unwrap_or(id.len())])
+        .unwrap_or("")
+        .to_string();
+    if id != expected_model {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,
+            format!("镜像机型不匹配：镜像标 {}，本机识别为 {}；拒绝写入（防变砖）", id, expected_model)));
+    }
+    let len = u32::from_le_bytes([data[24], data[25], data[26], data[27]]) as usize;
+    if len != data.len() - 32 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "镜像长度与头部不符"));
+    }
+    let crc = u32::from_le_bytes([data[28], data[29], data[30], data[31]]);
+    let raw = &data[32..];
+    if crate::digest::crc32(raw) != crc {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "镜像 CRC 校验失败"));
+    }
+    Ok(raw.to_vec())
+}
