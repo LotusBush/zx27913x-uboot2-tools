@@ -145,6 +145,21 @@ fn stage_path(ctx: &Ctx, name: &str) -> String {
     format!("{}/{}", ctx.staging, sanitize(name))
 }
 
+fn flash_form_html(p: &Profile) -> String {
+    let s2 = p.regions.iter().find(|r| r.name == "stage2");
+    match p.flash_form {
+        "standard" => format!(
+            "<div class=\"row\"><div><label>第三方 U-Boot 固件（标准 {} 整 boot 镜像，或 stage2 区 {} 镜像）</label><input type=\"file\" id=\"uboot.bin\"></div></div>",
+            human(p.regions.iter().map(|r| r.start + r.len).max().unwrap_or(0)),
+            s2.map(|r| human(r.len)).unwrap_or_default()),
+        "zte3m" => format!(
+            "<div class=\"row\"><div><label>stage2 镜像（0x{:x}，{}，可写）</label><input type=\"file\" id=\"stage2.bin\"></div><div><label>槽 A 镜像（可选，{}）</label><input type=\"file\" id=\"slot0.bin\"></div></div><div class=\"row\"><div><label>槽 B 镜像（可选，{}）</label><input type=\"file\" id=\"slot1.bin\"></div></div>",
+            s2.map(|r| r.start).unwrap_or(0), s2.map(|r| human(r.len)).unwrap_or_default(),
+            human(p.slots.first().map(|s| s.1).unwrap_or(0)), human(p.slots.get(1).map(|s| s.1).unwrap_or(0))),
+        _ => "<p class=\"bad\" style=\"font-size:14px\">此机型 boot 区按厂商文档红线不开放写入（mtd0/mtd1 永不擦写）。适配的第三方 U-Boot 由 zx27913x-uboot 项目产出后，此处开放刷入。</p>".to_string(),
+    }
+}
+
 fn human(bytes: u64) -> String {
     if bytes >= 1048576 {
         format!("{:.2} MiB", bytes as f64 / 1048576.0)
@@ -186,6 +201,7 @@ fn handle(mut stream: TcpStream, ctx: &Ctx) -> io::Result<()> {
                     r.name, r.start, r.len, human(r.len), if r.write { "ok" } else { "bad" }, if r.write { "可写" } else { "只读" }, r.name
                 ));
             }
+            let flash_form = flash_form_html(ctx.profile);
             let page = PAGE
                 .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
                 .replace("{{PROFILE}}", ctx.profile.id)
@@ -195,7 +211,8 @@ fn handle(mut stream: TcpStream, ctx: &Ctx) -> io::Result<()> {
                 .replace("{{KERNEL}}", ctx.profile.kernel_release)
                 .replace("{{HEADER}}", &ctx.header)
                 .replace("{{PARTITIONS}}", &rows)
-                .replace("{{REGIONS}}", &regions);
+                .replace("{{REGIONS}}", &regions)
+                .replace("{{FLASHFORM}}", &flash_form);
             respond(&mut stream, 200, "text/html; charset=utf-8", page.as_bytes())?;
         }
         ("GET", "/api/regions") => {
@@ -290,22 +307,45 @@ fn scan_regions(profile: &Profile, log: &Log) -> io::Result<String> {
 /// other partition belongs to the third-party u-boot world after a successful
 /// flash - not this tool's business. No manifest gate on the browser flow.
 fn do_flash(ctx: &Ctx, query: &str, log: &Log) -> io::Result<()> {
-    // Strict lane (rtl9617c model): staged = device boot backup + new stage2 (+slots).
-    // The server composes the full boot image, demands it preserves every vendor
-    // region byte-for-byte, demands a known stage1 board, demands a U-Boot banner,
-    // then programs only stage2 + slots (standby slot first) with readback.
-    let base = std::fs::read(stage_path(ctx, "boot_backup")).map_err(|_| io::Error::new(io::ErrorKind::NotFound, "先上传本页下载的 boot 备份（boot_backup）"))?;
-    let read_opt = |n: &str| -> io::Result<Option<Vec<u8>>> { Ok(match std::fs::read(stage_path(ctx, n)) { Ok(v) => Some(v), Err(_) => None }) };
-    let s2 = read_opt("stage2.bin")?;
-    let sa = read_opt("slot0.bin")?;
-    let sb = read_opt("slot1.bin")?;
-    if s2.is_none() && sa.is_none() && sb.is_none() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "至少上传 stage2.bin 或槽镜像"));
-    }
-    let composed = ops::compose_boot(ctx.profile, &base, s2.as_deref(), [sa.as_deref(), sb.as_deref()])?;
     ops::check_kernel(ctx.profile, true)?;
     let (mtd, _) = ops::preflight(ctx.profile, false, true)?;
-    let current = mtd.read(0, base.len())?;
+    let boot_len = ctx.profile.regions.iter().map(|r| r.start + r.len).max().unwrap_or(0) as usize;
+    // The base is read LIVE from the device - the operator's backup step is for
+    // their own rollback, the tool needs no uploads to rebuild the layout.
+    let base = mtd.read(0, boot_len)?;
+    let staged = |n: &str| -> Option<Vec<u8>> { std::fs::read(stage_path(ctx, n)).ok() };
+    let composed = match ctx.profile.flash_form {
+        "standard" => {
+            // One upload: third-party U-Boot for the standard 2 MiB boot -
+            // either a full boot image (boot-layout aligned) or a stage2 payload.
+            let img = staged("uboot.bin").ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "上传第三方 U-Boot 固件"))?;
+            let r = ctx.profile.regions.iter().find(|r| r.name == "stage2")
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "profile 无 stage2 区"))?;
+            let payload = if img.len() == r.len as usize {
+                img
+            } else if img.len() == boot_len {
+                img[r.start as usize..(r.start + r.len) as usize].to_vec()
+            } else {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput,
+                    format!("镜像 {} 字节：应为 stage2 区 {} 字节，或整 boot 区 {} 字节（boot 布局对齐）", img.len(), r.len, boot_len)));
+            };
+            ops::compose_boot(ctx.profile, &base, Some(&payload), [None, None])?
+        }
+        "zte3m" => {
+            // G7615V1 3 MiB boot: stage2 replacement and/or slot images; every
+            // vendor region (stage1/vendor_blobs/zboot_elf_pair) preserved verbatim.
+            let s2 = staged("stage2.bin");
+            let sa = staged("slot0.bin");
+            let sb = staged("slot1.bin");
+            if s2.is_none() && sa.is_none() && sb.is_none() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "至少上传 stage2 镜像或槽镜像"));
+            }
+            ops::compose_boot(ctx.profile, &base, s2.as_deref(), [sa.as_deref(), sb.as_deref()])?
+        }
+        _ => return Err(io::Error::new(io::ErrorKind::PermissionDenied,
+            "此机型 boot 区按厂商文档红线不开放写入（mtd0/mtd1 永不擦写）。zx27913x-uboot 项目产出适配固件后在此开放。")),
+    };
+    let current = mtd.read(0, boot_len)?;
     ops::preserves_device(ctx.profile, &composed, &current, false)
         .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
     ops::flash_regions(ctx.profile, &mtd, &composed, log)?;

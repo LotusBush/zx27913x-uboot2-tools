@@ -35,6 +35,11 @@ pub struct Profile {
     /// "vendor-header" = header bytes are not a CRC (vendor U-Boot accepts them as-is);
     ///                    writes preserve the original header verbatim.
     pub env_format: &'static str,
+    /// Flash form per model: "standard" = plain 2 MiB boot (stage2 payload or
+    /// full 2 MiB image, one upload slot); "zte3m" = G7615V1 3 MiB boot with
+    /// vendor blobs/zboot pair/slots (stage2 + optional slot images);
+    /// "locked" = boot region never written per vendor red line.
+    pub flash_form: &'static str,
     /// Ordered /proc/mtd signature (name,size) used for automatic model detection.
     pub mtd_signature: &'static [(&'static str, u64)],
     /// Vendor kernel release this profile was measured on. The family spans
@@ -67,6 +72,7 @@ pub const SG350H: Profile = Profile {
     protected_partitions: &["whole", "boot", "parameter tags", "wlan", "GN25L95_datas", "middleware", "phoneapp0", "phoneapp1"],
     stage2_banner: "U-Boot 2021.01",
     env_format: "vendor-header",
+    flash_form: "locked",
     mtd_signature: &[("whole", 0x10000000), ("boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp0", 0x200000), ("osgi0", 0x1e00000), ("plugin_data", 0x6300000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("GN25L95_datas", 0x100000)],
     kernel_release: "4.19.136",
 };
@@ -93,6 +99,7 @@ pub const G7615V1: Profile = Profile {
     protected_partitions: &["parameter tags", "wlan", "framework", "framework1", "dbus", "others"],
     stage2_banner: "U-Boot 2016.01-rc3",
     env_format: "crc32-le",
+    flash_form: "zte3m",
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x300000), ("others", 0x200000), ("parameter tags", 0x400000), ("wlan", 0x400000), ("usercfg", 0x800000), ("framework", 0x1000000), ("framework1", 0x1000000), ("dbus", 0x200000), ("kernel1", 0x3000000), ("kernel2", 0x3000000), ("plugin_data", 0x6800000), ("rootfs1", 0x2420000), ("rootfs2", 0x2ac0000)], // live sysinfo 2026-12-08
     kernel_release: "4.19.136", // live sysinfo 2026-12-08 (was 4.19.135)
 };
@@ -118,6 +125,7 @@ pub const SKD848: Profile = Profile {
     protected_partitions: &["parameter tags", "wlan", "awifi", "middleware", "phoneapp", "phoneapp1"],
     stage2_banner: "U-Boot 2016.01-rc3+",
     env_format: "crc32-le",
+    flash_form: "standard",
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp", 0x200000), ("osgi", 0x1e00000), ("plugin_data", 0x6000000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("awifi", 0x400000)],
     kernel_release: "4.19.135",
 };
