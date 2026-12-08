@@ -29,8 +29,12 @@ zte3m=G7615V1 stage2+槽）；preserves_device 门禁（已知板+厂商区逐�
 pack=ZXB1 机型头打包。Gitea: jieme/zx-flashkit。
 
 ## uboot 板块任务分解
-1. **stage1 交接取证**（当前）：stage1 从哪个偏移、按什么头(CRC/长度/加载地址)拉起 stage2；
-   双槽选择与回退逻辑；env 读取偏移。来源：三台机器 mtd1 dump。
+1. **stage1 交接取证**（完成 2026-12-08，见 docs/stage1-findings.md + docs/REFERENCES.md）：
+   stage1=BE MIPS32 裸码@RAM 0x88000000 → 校验(RSA2048+HASH,backup header 兜底)
+   → stage2 载入 0x88000800。sg350h stage2@0x20000 带 0x24 头(j 0x800);skd848 stage2
+   @0x20000 纯裸码(u64 参数字组 dst/len/copy);g7615v1 stage1 密文流(UNKNOWN),
+   vendor_blobs→stage2@0x60000,zboot_elf_pair@0x140000/0x180000=双槽 uImage 对。
+   Syzygy M6.13-OPEN 实测契约:zboot 头包 uImage,load/entry 0x81000000,crc32 对上。
 2. U-Boot 移植基线：选 uboot 版本（参考 Syzygy 2021.01 / 原厂 banner 版本），MIPS 编译链，
    串口 + SPI-NAND 驱动 + 双槽 bootm + 网络(web recovery)。
 3. 与刷写工具对接：产物过 ZXB1 pack 门禁 → 网页刷入 → B 槽兜底验证 → 逐步替换 B 槽。
