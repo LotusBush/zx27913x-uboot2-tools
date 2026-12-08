@@ -186,13 +186,9 @@ pub fn detect(info: &SysInfo) -> Result<(&'static Profile, Vec<String>), String>
 pub fn render_header(p: &Profile, info: &SysInfo, notes: &[String]) -> String {
     let flash = info.partitions.first().map(|(_, s, _)| *s).unwrap_or(0);
     let erase = info.partitions.first().map(|(_, _, e)| *e).unwrap_or(0);
-    let dram = if p.dram_mib > 0 {
-        format!("内存 {} MiB (可用 {} MiB)", p.dram_mib, info.mem_kib / 1024)
-    } else if info.mem_hw_kib / 1024 > 0 && info.mem_hw_kib != info.mem_kib {
-        format!("内存 {} MiB (可用 {} MiB)", info.mem_hw_kib / 1024, info.mem_kib / 1024)
-    } else {
-        format!("内存 可用 {} MiB (硬件容量未取证)", info.mem_kib / 1024)
-    };
+    // System-visible memory is the honest number at this stage; true DRAM is a
+    // u-boot-stage probe (owner directive 2026-12-08).
+    let dram = format!("内存 {} MiB", info.mem_kib / 1024);
     let mut head = format!(
         "机型 {} ｜ 芯片 {} ｜ {} ｜ 闪存 {} MiB (擦除 {} KiB) ｜ 内核 {}",
         p.title,
@@ -244,7 +240,7 @@ mod tests {
         let info = info_from("sg350h");
         let head = render_header(p, &info, &[]);
         assert!(head.contains("机型 ZTE ZXHN SG350H"));
-        assert!(head.contains("内存 512 MiB (可用 256 MiB)"));
+        assert!(head.contains("内存 256 MiB"));
         assert!(head.contains("闪存 256 MiB"));
         assert!(head.contains("内核 4.19.136"));
     }
