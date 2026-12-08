@@ -21,15 +21,17 @@ const PAGE: &str = include_str!("index.html");
 pub struct Ctx<'a> {
     pub profile: &'a Profile,
     pub staging: String,
+    /// Auto-detected facts line shown on the page header.
+    pub header: String,
 }
 
-pub fn run(profile: &'static Profile, listen: &str, staging: &str) -> io::Result<()> {
+pub fn run(profile: &'static Profile, listen: &str, staging: &str, header: &str) -> io::Result<()> {
     std::fs::create_dir_all(staging)?;
     let listener = TcpListener::bind(listen)?;
     println!("serving profile {} on http://{}/  (staging dir {})", profile.id, listen, staging);
     println!("flow: download every partition you want to keep -> upload manifest + boot backup -> flash.");
     println!("no kernel modules are loaded; vendor read-only partitions stay read-only (u-boot recovery path for those).");
-    let ctx = Ctx { profile, staging: staging.to_string() };
+    let ctx = Ctx { profile, staging: staging.to_string(), header: header.to_string() };
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
         let _ = handle(stream, &ctx);
@@ -184,6 +186,7 @@ fn handle(mut stream: TcpStream, ctx: &Ctx) -> io::Result<()> {
                 .replace("{{SOC}}", ctx.profile.soc)
                 .replace("{{BOOT}}", ctx.profile.boot_partition)
                 .replace("{{KERNEL}}", ctx.profile.kernel_release)
+                .replace("{{HEADER}}", &ctx.header)
                 .replace("{{PARTITIONS}}", &rows)
                 .replace("{{REGIONS}}", &regions);
             respond(&mut stream, 200, "text/html; charset=utf-8", page.as_bytes())?;

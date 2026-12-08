@@ -35,6 +35,8 @@ pub struct Profile {
     /// "vendor-header" = header bytes are not a CRC (vendor U-Boot accepts them as-is);
     ///                    writes preserve the original header verbatim.
     pub env_format: &'static str,
+    /// Ordered /proc/mtd signature (name,size) used for automatic model detection.
+    pub mtd_signature: &'static [(&'static str, u64)],
     /// Vendor kernel release this profile was measured on. The family spans
     /// 4.1.25+ (ZX279131) to 4.19.136 (ZX279133), so writes demand a match.
     pub kernel_release: &'static str,
@@ -47,22 +49,25 @@ pub const SG350H: Profile = Profile {
     soc: "ZX279133",
     erase_bytes: 131072,
     boot_partition: "boot",
+    // Red line (vendor docx 2026-12-08): mtd0 whole / mtd1 boot are NEVER written
+    // on sg350h; stage2/slot_area/env live inside mtd1 and are read-only here.
     regions: &[
         Region { name: "stage1", start: 0x000000, len: 0x20000, write: false, factory_sha256: &["2ddcc300c1116a019e66a3cff88c836002dd6c26ed37f11cd2b26607c3656b39"] },
-        Region { name: "stage2", start: 0x020000, len: 0xB0000, write: true, factory_sha256: &["2d172097b30ff55fa3ba3068381c7f0fcfb08459aa4743525a6c9469ea1864e5"] },
+        Region { name: "stage2", start: 0x020000, len: 0xB0000, write: false, factory_sha256: &["2d172097b30ff55fa3ba3068381c7f0fcfb08459aa4743525a6c9469ea1864e5"] },
         // Live device 2026-12-08: the slot area is NOT blank; the factory writes board
         // data into it. Recorded so the tool can recognise this device.
-        Region { name: "slot_area", start: 0x0E0000, len: 0xA0000, write: true, factory_sha256: &["152e56baeaace51ee143f9a1b95d3b9d546cb873c259fecdbbb23ffb9d0dd22a"] },
-        Region { name: "env", start: 0x180000, len: 0x80000, write: true, factory_sha256: &["03d077dc5dfc3d91bf10eccb2dc4d07c2674d12b42d3268d443166b551dde759"] },
+        Region { name: "slot_area", start: 0x0E0000, len: 0xA0000, write: false, factory_sha256: &["152e56baeaace51ee143f9a1b95d3b9d546cb873c259fecdbbb23ffb9d0dd22a"] },
+        Region { name: "env", start: 0x180000, len: 0x80000, write: false, factory_sha256: &["03d077dc5dfc3d91bf10eccb2dc4d07c2674d12b42d3268d443166b551dde759"] },
     ],
     // Blocks 13-15 of the live dump are 128 KiB of 0x00, NOT env copies.
     env_regions: &[(0x180000, 0x20000)],
     slot_area: (0x0E0000, 0xA0000),
     slots: &[(0x0E0000, 0x40000), (0x120000, 0x40000)],
     slot_max_bytes: 0x40000,
-    protected_partitions: &["parameter tags", "wlan", "GN25L95_datas", "middleware", "phoneapp0", "phoneapp1"],
+    protected_partitions: &["whole", "boot", "parameter tags", "wlan", "GN25L95_datas", "middleware", "phoneapp0", "phoneapp1"],
     stage2_banner: "U-Boot 2021.01",
     env_format: "vendor-header",
+    mtd_signature: &[("whole", 0x10000000), ("boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp0", 0x200000), ("osgi0", 0x1e00000), ("plugin_data", 0x6300000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("GN25L95_datas", 0x100000)],
     kernel_release: "4.19.136",
 };
 
@@ -88,6 +93,7 @@ pub const G7615V1: Profile = Profile {
     protected_partitions: &["parameter tags", "wlan", "framework", "framework1", "dbus", "others"],
     stage2_banner: "U-Boot 2016.01-rc3",
     env_format: "crc32-le",
+    mtd_signature: &[], // not captured from device yet; detection falls back to stage1 fingerprint
     kernel_release: "4.19.135",
 };
 
@@ -112,6 +118,7 @@ pub const SKD848: Profile = Profile {
     protected_partitions: &["parameter tags", "wlan", "awifi", "middleware", "phoneapp", "phoneapp1"],
     stage2_banner: "U-Boot 2016.01-rc3+",
     env_format: "crc32-le",
+    mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp", 0x200000), ("osgi", 0x1e00000), ("plugin_data", 0x6000000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("awifi", 0x400000)],
     kernel_release: "4.19.135",
 };
 

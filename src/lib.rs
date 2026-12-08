@@ -1,3 +1,4 @@
+pub mod detect;
 pub mod digest;
 pub mod env;
 pub mod mtd;

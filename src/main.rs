@@ -118,8 +118,21 @@ fn parse(argv: &[String]) -> (String, Args) {
 fn main() -> io::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let (cmd, args) = parse(&argv);
-    let profile = profiles::get(&args.profile)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing or unknown --profile"))?;
+    let sys = zx_stock2ubi::detect::collect().ok();
+    let (profile, notes) = if !args.profile.is_empty() {
+        (profiles::get(&args.profile)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unknown --profile"))?, Vec::new())
+    } else {
+        let s = sys.as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "自动识别失败：读不到 /proc/mtd（请显式 --profile）"))?;
+        zx_stock2ubi::detect::detect(s)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?
+    };
+    let header = match &sys {
+        Some(s) => zx_stock2ubi::detect::render_header(profile, s, &notes),
+        None => format!("机型 {}（--profile 手工指定，未自动识别）", profile.title),
+    };
+    for n in &notes { println!("[W] {n}"); }
     match cmd.as_str() {
         "info" | "check" => {
             let (mtd, parts) = ops::preflight(profile, args.allow_unknown, false)?;
@@ -135,6 +148,12 @@ fn main() -> io::Result<()> {
                 println!("  mtd{:<2} {:<16} size 0x{:08x} erase 0x{:x} offset {:>10} {}", p.index, p.name, p.size, p.erase_size, p.offset.map(|o| format!("0x{o:x}")).unwrap_or_else(|| "-".into()), if protected { "PROTECTED" } else { "" });
             }
             println!("preflight: OK (no bytes written)");
+        }
+        "sysinfo" => {
+            println!("{header}");
+            println!("family {} · boot 分区 {} · env 格式 {} · 擦除 {}", profile.family, profile.boot_partition, profile.env_format, profile.erase_bytes);
+            println!("protected: {}", profile.protected_partitions.join(", "));
+            for (n, s) in profile.mtd_signature { println!("  sig {n:<16} 0x{s:08x}"); }
         }
         "probe" => {
             let parts = mtd::discover()?;
@@ -153,7 +172,7 @@ fn main() -> io::Result<()> {
         }
         "backup" => ops::cmd_backup(profile, &args.out, &args.only)?,
         "serve" => {
-            web::run(profile, &args.listen, &args.staging)?;
+            web::run(profile, &args.listen, &args.staging, &header)?;
             return Ok(());
         }
         "hash" => {
