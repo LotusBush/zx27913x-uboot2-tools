@@ -31,6 +31,10 @@ pub struct Profile {
     /// Partitions whose content must never be erased.
     pub protected_partitions: &'static [&'static str],
     pub stage2_banner: &'static str,
+    /// "crc32-le"  = stock U-Boot env: 4-byte little-endian CRC32 over the rest.
+    /// "vendor-header" = header bytes are not a CRC (vendor U-Boot accepts them as-is);
+    ///                    writes preserve the original header verbatim.
+    pub env_format: &'static str,
 }
 
 pub const SG350H: Profile = Profile {
@@ -41,23 +45,21 @@ pub const SG350H: Profile = Profile {
     erase_bytes: 131072,
     boot_partition: "boot",
     regions: &[
-        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false,
-                 factory_sha256: &["2ddcc300c1116a019e66a3cff88c836002dd6c26ed37f11cd2b26607c3656b39"] },
-        Region { name: "stage2", start: 0x020000, len: 0xB0000, write: true,
-                 factory_sha256: &["2d172097b30ff55fa3ba3068381c7f0fcfb08459aa4743525a6c9469ea1864e5"] },
+        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false, factory_sha256: &["2ddcc300c1116a019e66a3cff88c836002dd6c26ed37f11cd2b26607c3656b39"] },
+        Region { name: "stage2", start: 0x020000, len: 0xB0000, write: true, factory_sha256: &["2d172097b30ff55fa3ba3068381c7f0fcfb08459aa4743525a6c9469ea1864e5"] },
         // Live device 2026-12-08: the slot area is NOT blank; the factory writes board
         // data into it. Recorded so the tool can recognise this device.
-        Region { name: "slot_area", start: 0x0E0000, len: 0xA0000, write: true,
-                 factory_sha256: &["152e56baeaace51ee143f9a1b95d3b9d546cb873c259fecdbbb23ffb9d0dd22a"] },
-        Region { name: "env", start: 0x180000, len: 0x80000, write: true,
-                 factory_sha256: &["03d077dc5dfc3d91bf10eccb2dc4d07c2674d12b42d3268d443166b551dde759"] },
+        Region { name: "slot_area", start: 0x0E0000, len: 0xA0000, write: true, factory_sha256: &["152e56baeaace51ee143f9a1b95d3b9d546cb873c259fecdbbb23ffb9d0dd22a"] },
+        Region { name: "env", start: 0x180000, len: 0x80000, write: true, factory_sha256: &["03d077dc5dfc3d91bf10eccb2dc4d07c2674d12b42d3268d443166b551dde759"] },
     ],
-    env_regions: &[(0x180000, 0x20000), (0x1A0000, 0x20000), (0x1C0000, 0x20000), (0x1E0000, 0x20000)],
+    // Blocks 13-15 of the live dump are 128 KiB of 0x00, NOT env copies.
+    env_regions: &[(0x180000, 0x20000)],
     slot_area: (0x0E0000, 0xA0000),
     slots: &[(0x0E0000, 0x40000), (0x120000, 0x40000)],
     slot_max_bytes: 0x40000,
     protected_partitions: &["parameter tags", "wlan", "GN25L95_datas", "middleware", "phoneapp0", "phoneapp1"],
     stage2_banner: "U-Boot 2021.01",
+    env_format: "vendor-header",
 };
 
 pub const G7615V1: Profile = Profile {
@@ -68,16 +70,12 @@ pub const G7615V1: Profile = Profile {
     erase_bytes: 131072,
     boot_partition: "u-boot",
     regions: &[
-        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false,
-                 factory_sha256: &["dffb69461c41cc7b4ef498695cd189c76fd327f6c0869ba61efe2751a784a051"] },
-        Region { name: "vendor_blobs", start: 0x020000, len: 0x40000, write: false,
-                 factory_sha256: &["d0e8fbb5c51558b0b597b0c61c1685afcfe3274f83d988a570479eac0d991fef"] },
-        Region { name: "stage2", start: 0x060000, len: 0x40000, write: true,
-                 factory_sha256: &["ec804c26d17f47202086c9b7e53ac667db636dbce98d21fef51855147f7f7348"] },
-        Region { name: "zboot_elf_pair", start: 0x140000, len: 0x80000, write: false,
-                 factory_sha256: &["1da3853c6c7bbe299cae2ccd3abc6f107dda3fdbac8c6fd5ee252bfb7255dafe"] },
-        Region { name: "slot_area", start: 0x1C0000, len: 0xC0000, write: true, factory_sha256: &[] },
-        Region { name: "env", start: 0x280000, len: 0x20000, write: true, factory_sha256: &[] },
+        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false, factory_sha256: &["dffb69461c41cc7b4ef498695cd189c76fd327f6c0869ba61efe2751a784a051"] },
+        Region { name: "vendor_blobs", start: 0x020000, len: 0x40000, write: false, factory_sha256: &["d0e8fbb5c51558b0b597b0c61c1685afcfe3274f83d988a570479eac0d991fef"] },
+        Region { name: "stage2", start: 0x060000, len: 0x40000, write: true, factory_sha256: &["ec804c26d17f47202086c9b7e53ac667db636dbce98d21fef51855147f7f7348"] },
+        Region { name: "zboot_elf_pair", start: 0x140000, len: 0x80000, write: false, factory_sha256: &["5bd60ce0643ad4f04defd4fa8ed1a7a71ec890c446120dcd2848282e6d2eb15d"] },
+        Region { name: "slot_area", start: 0x1C0000, len: 0xC0000, write: true, factory_sha256: &["902ab44f9b6b07c34a29958b325726ba7f6d506403335cf95a2af25e0ca1ad00"] },
+        Region { name: "env", start: 0x280000, len: 0x20000, write: true, factory_sha256: &["2a59b6bafd1502460dc5d3d14bedf0bd26891e9cb68097d2dedd3196facdf672"] },
     ],
     env_regions: &[(0x280000, 0x20000)],
     slot_area: (0x1C0000, 0xC0000),
@@ -85,6 +83,7 @@ pub const G7615V1: Profile = Profile {
     slot_max_bytes: 0x40000,
     protected_partitions: &["parameter tags", "wlan", "framework", "framework1", "dbus", "others"],
     stage2_banner: "U-Boot 2016.01-rc3",
+    env_format: "crc32-le",
 };
 
  
@@ -96,13 +95,10 @@ pub const SKD848: Profile = Profile {
     erase_bytes: 131072,
     boot_partition: "u-boot",
     regions: &[
-        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false,
-                 factory_sha256: &["04f96e65b46eb1cbff48222a8a30c82080c9458dbe07ddce8a29f12861d37b6b"] },
-        Region { name: "stage2", start: 0x020000, len: 0x40000, write: true,
-                 factory_sha256: &["bd0b2798869450eb536d4bdfb3f71fa00531ef1e2bc4476941faee0da706cb9d"] },
-        Region { name: "slot_area", start: 0x060000, len: 0x120000, write: true, factory_sha256: &[] },
-        Region { name: "env", start: 0x180000, len: 0x20000, write: true,
-                 factory_sha256: &["21c04cd890bfcca6ede441163454fce011c5fb3138a29b5f72a0f76f51bd2ac2"] },
+        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false, factory_sha256: &["04f96e65b46eb1cbff48222a8a30c82080c9458dbe07ddce8a29f12861d37b6b"] },
+        Region { name: "stage2", start: 0x020000, len: 0x40000, write: true, factory_sha256: &["bd0b2798869450eb536d4bdfb3f71fa00531ef1e2bc4476941faee0da706cb9d"] },
+        Region { name: "slot_area", start: 0x060000, len: 0x120000, write: true, factory_sha256: &["e0e027a8afc7e64b5f0a7765a7a8701e8939c481024a048b954ab9dd7c8b2034"] },
+        Region { name: "env", start: 0x180000, len: 0x20000, write: true, factory_sha256: &["21c04cd890bfcca6ede441163454fce011c5fb3138a29b5f72a0f76f51bd2ac2"] },
     ],
     env_regions: &[(0x180000, 0x20000)],
     slot_area: (0x060000, 0x120000),
@@ -110,6 +106,7 @@ pub const SKD848: Profile = Profile {
     slot_max_bytes: 0x40000,
     protected_partitions: &["parameter tags", "wlan", "awifi", "middleware", "phoneapp", "phoneapp1"],
     stage2_banner: "U-Boot 2016.01-rc3+",
+    env_format: "crc32-le",
 };
 
 pub fn all() -> &'static [(&'static str, &'static Profile)] {
