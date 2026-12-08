@@ -35,6 +35,9 @@ pub struct Profile {
     /// "vendor-header" = header bytes are not a CRC (vendor U-Boot accepts them as-is);
     ///                    writes preserve the original header verbatim.
     pub env_format: &'static str,
+    /// Vendor kernel release this profile was measured on. The family spans
+    /// 4.1.25+ (ZX279131) to 4.19.136 (ZX279133), so writes demand a match.
+    pub kernel_release: &'static str,
 }
 
 pub const SG350H: Profile = Profile {
@@ -60,6 +63,7 @@ pub const SG350H: Profile = Profile {
     protected_partitions: &["parameter tags", "wlan", "GN25L95_datas", "middleware", "phoneapp0", "phoneapp1"],
     stage2_banner: "U-Boot 2021.01",
     env_format: "vendor-header",
+    kernel_release: "4.19.136",
 };
 
 pub const G7615V1: Profile = Profile {
@@ -84,6 +88,7 @@ pub const G7615V1: Profile = Profile {
     protected_partitions: &["parameter tags", "wlan", "framework", "framework1", "dbus", "others"],
     stage2_banner: "U-Boot 2016.01-rc3",
     env_format: "crc32-le",
+    kernel_release: "4.19.135",
 };
 
  
@@ -107,6 +112,7 @@ pub const SKD848: Profile = Profile {
     protected_partitions: &["parameter tags", "wlan", "awifi", "middleware", "phoneapp", "phoneapp1"],
     stage2_banner: "U-Boot 2016.01-rc3+",
     env_format: "crc32-le",
+    kernel_release: "4.19.135",
 };
 
 pub fn all() -> &'static [(&'static str, &'static Profile)] {
