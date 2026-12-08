@@ -186,12 +186,18 @@ pub fn detect(info: &SysInfo) -> Result<(&'static Profile, Vec<String>), String>
 pub fn render_header(p: &Profile, info: &SysInfo, notes: &[String]) -> String {
     let flash = info.partitions.first().map(|(_, s, _)| *s).unwrap_or(0);
     let erase = info.partitions.first().map(|(_, _, e)| *e).unwrap_or(0);
+    let dram = if p.dram_mib > 0 {
+        format!("内存 {} MiB (可用 {} MiB)", p.dram_mib, info.mem_kib / 1024)
+    } else if info.mem_hw_kib / 1024 > 0 && info.mem_hw_kib != info.mem_kib {
+        format!("内存 {} MiB (可用 {} MiB)", info.mem_hw_kib / 1024, info.mem_kib / 1024)
+    } else {
+        format!("内存 可用 {} MiB (硬件容量未取证)", info.mem_kib / 1024)
+    };
     let mut head = format!(
-        "机型 {} ｜ 芯片 {} ｜ 内存 {} MiB (可用 {} MiB) ｜ 闪存 {} MiB (擦除 {} KiB) ｜ 内核 {}",
+        "机型 {} ｜ 芯片 {} ｜ {} ｜ 闪存 {} MiB (擦除 {} KiB) ｜ 内核 {}",
         p.title,
         if info.cpu_line.is_empty() { p.soc.to_string() } else { info.cpu_line.clone() },
-        info.mem_hw_kib / 1024,
-        info.mem_kib / 1024,
+        dram,
         flash / 1048576,
         erase / 1024,
         info.kernel
