@@ -1,12 +1,12 @@
 [package]
-name = "zx-stock2ubi"
-version = "0.4.0"
+name = "zx27913x-uboot-tools"
+version = "0.5.0"
 edition = "2021"
 license = "GPL-2.0-only"
 description = "Read-only-first flashing ecosystem for ZTE ZX279131/132/133 (profile driven)"
 
 [lib]
-name = "zx_stock2ubi"
+name = "ubtools"
 path = "src/lib.rs"
 
 [dependencies]

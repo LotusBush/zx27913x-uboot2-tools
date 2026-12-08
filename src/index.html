@@ -3,80 +3,139 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>zx-stock2ubi {{PROFILE}}</title>
+<title>zx27913x-uboot-tools</title>
 <style>
-:root{font-family:system-ui,sans-serif;background:#f5f6f8;color:#18202a}
-body{margin:0;padding:24px 14px}main{max-width:940px;margin:auto;background:#fff;border:1px solid #dfe3e8;border-radius:10px;overflow:hidden}
-section{padding:20px}section+section{border-top:1px solid #dfe3e8}
-h1{font-size:21px;margin:0 0 6px}h2{font-size:17px;margin:0 0 12px}
-table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{padding:8px 6px;border-bottom:1px solid #edf0f2;text-align:left}
-th{color:#56616f;font-weight:600}a{color:#1267c4;text-decoration:none}
+:root{font-family:system-ui,"Microsoft YaHei",sans-serif}
+body{margin:0;background:#eef1f4;color:#1f2733}
+main{max-width:1000px;margin:18px auto;padding:0 12px}
+.card{background:#fff;border:1px solid #dde3ea;border-radius:10px;padding:20px 24px;margin-bottom:14px}
+h1{font-size:20px;margin:0}h1 small{font-size:12px;color:#7a8696;font-weight:400}
+h2{font-size:16px;margin:0 0 10px}h3{font-size:14px;margin:14px 0 6px}
+.info{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.info>div{flex:1 1 220px;background:#f7f9fb;border:1px solid #e5eaf0;border-radius:8px;padding:10px 14px}
+.info b{display:block;font-size:11px;color:#7a8696;font-weight:600;margin-bottom:3px}
+.info span{font-size:14px}
+.tabs{display:flex;gap:8px;margin:0 0 14px}
+.tabs button{padding:9px 22px;border:1px solid #cfd7e0;border-radius:8px;background:#fff;color:#334155;font:inherit;cursor:pointer}
+.tabs button.on{background:#1869b7;border-color:#1869b7;color:#fff}
+.tabs button:disabled{opacity:.45;cursor:not-allowed}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{padding:8px 6px;border-bottom:1px solid #eef1f4;text-align:left}
+th{color:#67748a;font-weight:600;font-size:12.5px}
+a{color:#1267c4;text-decoration:none}
 input[type=file],input[type=text]{padding:9px;border:1px solid #cbd2d9;border-radius:7px;background:#fafbfc;font:inherit;width:100%;box-sizing:border-box}
-button{padding:10px 16px;border:0;border-radius:7px;background:#1869b7;color:#fff;font:inherit;cursor:pointer}
-button.gray{background:#f2f4f7;color:#344054}
+button.act{padding:10px 18px;border:0;border-radius:7px;background:#1869b7;color:#fff;font:inherit;cursor:pointer}
+button.gray{padding:10px 18px;border:1px solid #cfd7e0;border-radius:7px;background:#fff;color:#334155;font:inherit;cursor:pointer}
 label{display:block;font-size:13px;font-weight:600;margin:10px 0 4px}
-pre{white-space:pre-wrap;background:#f7f8fa;border:1px solid #e3e6ea;border-radius:7px;padding:10px;font-size:12.5px;min-height:40px}
+pre{white-space:pre-wrap;background:#f7f8fa;border:1px solid #e3e6ea;border-radius:7px;padding:10px;font-size:12.5px;min-height:36px}
 .hint{color:#5c6672;font-size:13px;margin:6px 0 0}
 .ok{color:#067647}.bad{color:#b42318}
-.row{display:flex;gap:14px;flex-wrap:wrap}.row>div{flex:1 1 260px}
-footer{padding:12px;text-align:center;font-size:12.5px;border-top:1px solid #dfe3e8}
+.row{display:flex;gap:14px;flex-wrap:wrap}.row>div{flex:1 1 240px}
+footer{text-align:center;font-size:12px;color:#7a8696;padding:8px 0 24px}
+#mask{position:fixed;inset:0;background:rgba(15,25,40,.45);display:none;align-items:center;justify-content:center}
+#dlg{background:#fff;border-radius:12px;max-width:460px;padding:22px}
+#dlg p{font-size:14px;line-height:1.7}
+.step{display:none}.step.on{display:block}
+.pill{display:inline-block;font-size:12px;background:#eef4fb;color:#1869b7;border:1px solid #cfe1f5;border-radius:99px;padding:2px 10px;margin-left:8px}
 </style>
 </head>
 <body>
 <main>
-<section>
-  <h1>zx-stock2ubi <small style="font-size:12px;color:#667085">v{{VERSION}} · profile {{PROFILE}}</small></h1>
-  <div class="hint" style="color:#0b5e34;font-weight:600">{{HEADER}}</div>
-  <div class="hint">{{TITLE}} · 引导分区 <b>{{BOOT}}</b></div>
+<div class="card">
+  <h1>zx27913x-uboot-tools <small>v{{VERSION}} · 自动识别 {{PROFILE}}</small></h1>
+  <div class="info">
+    <div><b>机型</b><span>{{TITLE}}</span></div>
+    <div><b>芯片 / 内核</b><span>{{SOC}} · {{KERNEL}}</span></div>
+    <div><b>引导分区</b><span>{{BOOT}}</span></div>
+  </div>
+  <p class="hint" style="color:#0b5e34">{{HEADER}}</p>
+</div>
+
+<div class="tabs">
+  <button id="t1" class="on" onclick="go(1)">① 备份</button>
+  <button id="t2" disabled onclick="go(2)">② 刷写 U-Boot</button>
+  <button id="t3" disabled onclick="go(3)">高级</button>
+</div>
+
+<div id="s1" class="step card on">
+  <h2>第一步 · 备份 <span class="pill">刷写前必须完成</span></h2>
+  <p class="hint">把每个分区下载到本地保存（建议全部）。刷写只动 <b>{{BOOT}}</b> 的 stage2 与槽位，但完整备份是回滚的唯一保险。</p>
   <div class="row">
     <div>
-      <h2>分区（整片下载）</h2>
+      <h3>分区（整片下载）</h3>
       <table><thead><tr><th>设备</th><th>名称</th><th>大小</th><th></th></tr></thead><tbody>{{PARTITIONS}}</tbody></table>
     </div>
     <div>
-      <h2>区域（按偏移下载）</h2>
+      <h3>区域（按偏移下载）</h3>
       <table><thead><tr><th>区域</th><th>偏移+长度</th><th>权限</th><th></th></tr></thead><tbody>{{REGIONS}}</tbody></table>
-      <button class="gray" onclick="scan()">读取现场指纹 / 空白检查</button>
+      <button class="gray" style="margin-top:10px" onclick="scan()">读取现场指纹 / 空白检查</button>
+      <pre id="scan"></pre>
     </div>
   </div>
-  <pre id="scan"></pre>
-</section>
+  <p style="text-align:right;margin-top:14px">
+    <button class="act" onclick="askNext()">下一步 →</button>
+  </p>
+</div>
 
-<section>
-  <h2>刷入第三方 U-Boot（只动 {{BOOT}} 的 stage2 / 空闲槽位）</h2>
-  <p class="hint">严格校验（照 rtl9617c/an758x 模式）：服务端用你的 boot 备份与设备现内容<b>逐字节核对</b>——镜像必须与本机自洽（stage1 与厂商区域一字不差）、stage1 指纹必须是收录过的已知板子、stage2 内必须能发现 U-Boot 标志，任何一条不满足直接拒写。写入只发生在 stage2 与槽位（备用槽先写），逐擦除块读回校验。其他分区一概不碰。</p>
+<div id="s2" class="step card">
+  <h2>第二步 · 刷入第三方 U-Boot <span class="pill">只动 {{BOOT}} 的 stage2 / 槽位</span></h2>
+  <p class="hint">服务端逐字节核对：镜像必须与本机自洽（stage1 与厂商区域一字不差）、stage1 必须是收录过的已知板子、stage2 内必须能发现 U-Boot 标志——任何一条不满足直接拒写。写入只发生在 stage2 与槽位，逐擦除块读回校验。</p>
   <div class="row">
-    <div><label>本机 boot 备份（本页"整片下载"得到的 {{BOOT}}，服务端与设备逐字节核对）</label><input type="file" id="boot_backup"></div>
+    <div><label>本机 boot 备份（第一步下载的 {{BOOT}}）</label><input type="file" id="boot_backup"></div>
     <div><label>stage2 镜像（第三方 U-Boot 主体）</label><input type="file" id="stage2.bin"></div>
-    <div><label>slot0 镜像（可选，双槽 A）</label><input type="file" id="slot0.bin"></div>
-    <div><label>slot1 镜像（可选，双槽 B）</label><input type="file" id="slot1.bin"></div>
+  </div>
+  <div class="row">
+    <div><label>slot0 镜像（可选，槽 A）</label><input type="file" id="slot0.bin"></div>
+    <div><label>slot1 镜像（可选，槽 B）</label><input type="file" id="slot1.bin"></div>
   </div>
   <label>确认词（必须输入 FLASH）</label><input type="text" id="cf" placeholder="FLASH">
-  <p class="hint">写入路径与命令行完全一致：区域必须 profile 标记可写、槽位必须空白、逐擦除块写入并读回校验。厂商标记只读的分区无法从 Linux 写入。</p>
-  <button onclick="flash()">刷入</button>
+  <p><button class="act" onclick="flash()">开始刷写</button> <button class="gray" onclick="go(1)">← 返回备份</button></p>
   <pre id="flashlog"></pre>
-</section>
+</div>
 
-<section>
-  <h2>环境变量（只改指定项）</h2>
-  <label>变量＝值（形如 <code>bootdelay=2</code>）</label><input type="text" id="envset" placeholder="key=value">
-  <label>确认词（必须输入 ENV）</label><input type="text" id="ce" placeholder="ENV">
-  <button onclick="env()">写入 env</button>
-  <pre id="envlog"></pre>
-</section>
+<div id="s3" class="step card">
+  <h2>高级 · 环境变量 / 重启</h2>
+  <div class="row">
+    <div>
+      <label>变量＝值（形如 <code>bootdelay=2</code>）</label><input type="text" id="envset" placeholder="key=value">
+      <label>确认词 ENV</label><input type="text" id="ce" placeholder="ENV">
+      <p><button class="gray" onclick="env()">写入 env</button></p>
+      <pre id="envlog"></pre>
+    </div>
+    <div>
+      <label>确认词 REBOOT</label><input type="text" id="cr" placeholder="REBOOT">
+      <p style="margin-top:34px"><button class="gray" onclick="reboot()">重启设备</button></p>
+      <pre id="rlog"></pre>
+    </div>
+  </div>
+</div>
 
-<section>
-  <h2>重启</h2>
-  <label>确认词（必须输入 REBOOT）</label><input type="text" id="cr" placeholder="REBOOT">
-  <button class="gray" onclick="reboot()">重启设备</button>
-  <pre id="rlog"></pre>
-</section>
-<footer>zx-stock2ubi · GPL-2.0-only · 零依赖（libc + MTD 通用接口）</footer>
+<footer>zx27913x-uboot-tools · GPL-2.0-only · 零依赖（libc + 通用 MTD 接口）</footer>
 </main>
+
+<div id="mask">
+  <div id="dlg">
+    <h2>确认已完成备份？</h2>
+    <p>刷写会擦除并重写 <b>{{BOOT}}</b> 的 stage2 与槽位。<br>请确认第一步的分区文件（尤其 <b>{{BOOT}}</b>）已下载并保存到本地。</p>
+    <p style="text-align:right;margin:0">
+      <button class="gray" onclick="closeDlg()">还没有</button>
+      <button class="act" onclick="confirmNext()">已备份，继续</button>
+    </p>
+  </div>
+</div>
+
 <script>
-const P='{{PROFILE}}';
+function go(n){
+  for(const i of [1,2,3]){
+    document.getElementById('s'+i).className='step card'+(i===n?' on':'');
+    document.getElementById('t'+i).className=(i===n?'on':'');
+  }
+}
+function askNext(){document.getElementById('mask').style.display='flex';}
+function closeDlg(){document.getElementById('mask').style.display='none';}
+function confirmNext(){closeDlg();document.getElementById('t2').disabled=false;document.getElementById('t3').disabled=false;go(2);}
 function files(id){const i=document.getElementById(id);return i.files[0]||null;}
-async function post(url, body){const r=await fetch(url,{method:'POST',body:body||''});return await r.text();}
+async function post(url,body){const r=await fetch(url,{method:'POST',body:body||''});return await r.text();}
 async function scan(){
   const box=document.getElementById('scan');box.textContent='扫描中…';
   const r=await fetch('/api/regions');
@@ -89,12 +148,12 @@ async function scan(){
 }
 async function flash(){
   const box=document.getElementById('flashlog');box.textContent='';
+  const b=files('boot_backup');
+  if(!b){box.className='bad';box.textContent='缺少文件：boot_backup（第一步下载的 {{BOOT}}）';return;}
+  box.textContent+=(await post('/api/stage?name=boot_backup',b))+'\n';
   for(const n of ['stage2.bin','slot0.bin','slot1.bin']){
     const f=files(n); if(f){ box.textContent+=(await post('/api/stage?name='+n,f))+'\n'; }
   }
-  const b=files('boot_backup');
-  if(!b){box.className='bad';box.textContent='缺少文件：boot_backup（本页整片下载的 {{BOOT}}）';return;}
-  box.textContent+=(await post('/api/stage?name=boot_backup',b))+'\n';
   const r=await post('/api/flash?confirm='+encodeURIComponent(document.getElementById('cf').value));
   box.className=r.includes('拒绝')?'bad':'ok';box.textContent+='\n'+r;
 }

@@ -27,8 +27,8 @@ pub struct Ctx<'a> {
 pub fn run(profile: &'static Profile, listen: &str, staging: &str, header: &str) -> io::Result<()> {
     std::fs::create_dir_all(staging)?;
     let listener = TcpListener::bind(listen)?;
-    println!("serving profile {} on http://{}/  (staging dir {})", profile.id, listen, staging);
-    println!("flow: download every partition you want to keep -> upload manifest + boot backup -> flash.");
+    println!("serving {} on http://{}/  (staging {})", profile.id, listen, staging);
+    println!("flow: 第一步逐分区备份 -> 第二步上传 boot 备份+stage2 刷入（服务端逐字节核对）。");
     println!("no kernel modules are loaded; vendor read-only partitions stay read-only (u-boot recovery path for those).");
     let ctx = Ctx { profile, staging: staging.to_string(), header: header.to_string() };
     for conn in listener.incoming() {

@@ -272,7 +272,7 @@ pub fn pack_uboot(model: &str, full: &[u8]) -> io::Result<Vec<u8>> {
 pub fn unpack_uboot(expected_model: &str, data: &[u8]) -> io::Result<Vec<u8>> {
     if data.len() < 32 || &data[..4] != UBOOT_MAGIC {
         return Err(io::Error::new(io::ErrorKind::InvalidInput,
-            "镜像无 ZXB1 机型头：拒绝写入（防变砖）。发布时用 zx-stock2ubi pack 生成"));
+            "镜像无 ZXB1 机型头：拒绝写入（防变砖）。发布时用 uboot-tools pack 生成"));
     }
     let id = &data[4..20];
     let id = std::str::from_utf8(&id[..id.iter().position(|&c| c == 0).unwrap_or(id.len())])

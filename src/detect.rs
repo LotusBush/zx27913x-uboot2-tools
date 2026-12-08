@@ -13,6 +13,9 @@ pub struct SysInfo {
     pub partitions: Vec<(String, u64, u64)>, // name, size, erase_size
     pub kernel: String,
     pub mem_kib: u64,
+    /// Physical DRAM from the device tree memory@ node (MemTotal is the vendor-
+    /// reserved userspace share, not the hardware size).
+    pub mem_hw_kib: u64,
     pub cpu_line: String,
 }
 
@@ -50,7 +53,34 @@ pub fn collect() -> io::Result<SysInfo> {
         .map(|l| l.split_once(':').map(|(_, v)| v.trim().to_string()).unwrap_or_default())
         .unwrap_or_default();
 
-    Ok(SysInfo { partitions, kernel, mem_kib, cpu_line })
+    let mem_hw_kib = detect_hw_mem().unwrap_or(mem_kib);
+
+    Ok(SysInfo { partitions, kernel, mem_kib, mem_hw_kib, cpu_line })
+}
+
+/// /proc/device-tree/memory@*/reg -> size of the physical DRAM bank(s).
+fn detect_hw_mem() -> Option<u64> {
+    let entries = std::fs::read_dir("/proc/device-tree").ok()?;
+    let mut total = 0u64;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.starts_with("memory@") {
+            continue;
+        }
+        let reg = std::fs::read(e.path().join("reg")).ok()?;
+        // 32-bit cells on this family: [addr u32][size u32], big endian, banks sum.
+        let mut i = 0usize;
+        while i + 8 <= reg.len() {
+            let size = u32::from_be_bytes([reg[i + 4], reg[i + 5], reg[i + 6], reg[i + 7]]) as u64;
+            total += size;
+            i += 8;
+        }
+    }
+    if total > 0 {
+        Some(total / 1024)
+    } else {
+        None
+    }
 }
 
 fn signature_matches(p: &Profile, info: &SysInfo) -> bool {
@@ -137,9 +167,10 @@ pub fn render_header(p: &Profile, info: &SysInfo, notes: &[String]) -> String {
     let flash = info.partitions.first().map(|(_, s, _)| *s).unwrap_or(0);
     let erase = info.partitions.first().map(|(_, _, e)| *e).unwrap_or(0);
     let mut head = format!(
-        "机型 {} ｜ 芯片 {} ｜ 内存 {} MiB ｜ 闪存 {} MiB (擦除 {} KiB) ｜ 内核 {}",
+        "机型 {} ｜ 芯片 {} ｜ 内存 {} MiB (可用 {} MiB) ｜ 闪存 {} MiB (擦除 {} KiB) ｜ 内核 {}",
         p.title,
         if info.cpu_line.is_empty() { p.soc.to_string() } else { info.cpu_line.clone() },
+        info.mem_hw_kib / 1024,
         info.mem_kib / 1024,
         flash / 1048576,
         erase / 1024,
@@ -162,6 +193,7 @@ mod tests {
             partitions: p.mtd_signature.iter().map(|(n, s)| (n.to_string(), *s, p.erase_bytes)).collect(),
             kernel: p.kernel_release.to_string(),
             mem_kib: 256 * 1024,
+            mem_hw_kib: 512 * 1024,
             cpu_line: String::new(),
         }
     }
@@ -186,7 +218,7 @@ mod tests {
         let info = info_from("sg350h");
         let head = render_header(p, &info, &[]);
         assert!(head.contains("机型 ZTE ZXHN SG350H"));
-        assert!(head.contains("内存 256 MiB"));
+        assert!(head.contains("内存 512 MiB (可用 256 MiB)"));
         assert!(head.contains("闪存 256 MiB"));
         assert!(head.contains("内核 4.19.136"));
     }

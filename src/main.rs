@@ -1,27 +1,27 @@
-//! zx-stock2ubi - profile driven flashing ecosystem for ZTE ZX279131/132/133.
+//! zx27913x-uboot-tools - profile driven flashing ecosystem for ZTE ZX279131/132/133.
 //! Design rule: read-only first. Every write demands a verified full backup manifest.
 
-use zx_stock2ubi::env;
-use zx_stock2ubi::mtd::{self};
-use zx_stock2ubi::ops;
-use zx_stock2ubi::profiles::{self};
-use zx_stock2ubi::web;
+use ubtools::env;
+use ubtools::mtd::{self};
+use ubtools::ops;
+use ubtools::profiles::{self};
+use ubtools::web;
 use std::io::{self};
 
 
 fn usage() -> ! {
     eprintln!(
-        "{} - profile driven flash kit (ZTE ZX279131/132/133)\n\
+        "{} - zx27913x U-Boot flash & backup tools (ZTE ZX279131/132/133)\n\
 \n\
-  zx-stock2ubi info   --profile <id>\n\
-  zx-stock2ubi check  --profile <id> [--allow-unknown]\n\
-  zx-stock2ubi backup --profile <id> --out <dir> [--only mtd0,mtd1,...]\n\
-  zx-stock2ubi env-dump --profile <id>\n\
-  zx-stock2ubi env-set  --profile <id> --set KEY=VALUE [--set ...] --confirm ENV\n\
-  zx-stock2ubi serve  --profile <id> [--listen 0.0.0.0:3333] [--staging-dir /var/tmp/zx-stage]   (browser UI: back up, then flash)
-  zx-stock2ubi flash  --profile <id> --stage2 <file> [--slot-a <file> --slot-b <file>]\n\
+  zx27913x-uboot-tools info   --profile <id>\n\
+  zx27913x-uboot-tools check  --profile <id> [--allow-unknown]\n\
+  zx27913x-uboot-tools backup --profile <id> --out <dir> [--only mtd0,mtd1,...]\n\
+  zx27913x-uboot-tools env-dump --profile <id>\n\
+  zx27913x-uboot-tools env-set  --profile <id> --set KEY=VALUE [--set ...] --confirm ENV\n\
+  zx27913x-uboot-tools serve  --profile <id> [--listen 0.0.0.0:3333] [--staging-dir /var/tmp/zx-stage]   (browser UI: back up, then flash)
+  zx27913x-uboot-tools flash  --profile <id> --stage2 <file> [--slot-a <file> --slot-b <file>]\n\
                  [--allow-unknown for headerless images]\n\
-  zx-stock2ubi pack   --model <id> --stage2 <raw.bin> --out <packed.bin>   (adds ZXB1 model header)\n\
+  zx27913x-uboot-tools pack   --model <id> --stage2 <raw.bin> --out <packed.bin>   (adds ZXB1 model header)\n\
 \n\
 Available profiles: {}"
         ,
@@ -127,8 +127,8 @@ fn parse(argv: &[String]) -> (String, Args) {
 
 
 
-fn profile_ref(args: &Args) -> &'static zx_stock2ubi::profiles::Profile {
-    zx_stock2ubi::profiles::get(&args.model).or_else(|| zx_stock2ubi::profiles::get(&args.profile))
+fn profile_ref(args: &Args) -> &'static ubtools::profiles::Profile {
+    ubtools::profiles::get(&args.model).or_else(|| ubtools::profiles::get(&args.profile))
         .expect("--model <id> required for pack")
 }
 
@@ -146,21 +146,21 @@ fn main() -> io::Result<()> {
         let composed = ops::compose_boot(&profile_ref(&args), &base, s2.as_deref(), [sa.as_deref(), sb.as_deref()])?;
         let out = ops::pack_uboot(&args.model, &composed)?;
         std::fs::write(&args.out, &out)?;
-        println!("packed 整区镜像 {} 字节 -> {} (model {}, CRC {:08x})", composed.len(), args.out, args.model, zx_stock2ubi::digest::crc32(&composed));
+        println!("packed 整区镜像 {} 字节 -> {} (model {}, CRC {:08x})", composed.len(), args.out, args.model, ubtools::digest::crc32(&composed));
         return Ok(());
     }
-    let sys = zx_stock2ubi::detect::collect().ok();
+    let sys = ubtools::detect::collect().ok();
     let (profile, notes) = if !args.profile.is_empty() {
         (profiles::get(&args.profile)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unknown --profile"))?, Vec::new())
     } else {
         let s = sys.as_ref()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "自动识别失败：读不到 /proc/mtd（请显式 --profile）"))?;
-        zx_stock2ubi::detect::detect(s)
+        ubtools::detect::detect(s)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?
     };
     let header = match &sys {
-        Some(s) => zx_stock2ubi::detect::render_header(profile, s, &notes),
+        Some(s) => ubtools::detect::render_header(profile, s, &notes),
         None => format!("机型 {}（--profile 手工指定，未自动识别）", profile.title),
     };
     for n in &notes { println!("[W] {n}"); }
@@ -276,7 +276,7 @@ fn main() -> io::Result<()> {
             let current = mtd.read(0, base.len())?;
             ops::preserves_device(profile, &composed, &current, args.allow_unknown)
                 .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
-            let log = zx_stock2ubi::ops::Log::new();
+            let log = ubtools::ops::Log::new();
             ops::flash_regions(profile, &mtd, &composed, &log)?;
             println!("{}", log.take());
             println!("boot 分区写入完成且读回校验；重启后由新 stage2 接管（stage1 与厂商区域未动）");
