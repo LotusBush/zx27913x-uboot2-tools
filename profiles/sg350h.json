@@ -1,0 +1,91 @@
+{
+  "profile_id": "sg350h",
+  "title": "ZTE ZXHN SG350H (ZX279133, aarch64 dual A53, 512 MiB RAM, 256 MiB SPI-NAND)",
+  "verified_from": "live full-chip dump 2026-12-08 (/home/work/tmp/zx27913x/sg350h, mtd0.img = whole 256 MiB)",
+  "soc": "ZX279133",
+  "arch": "aarch64",
+  "kernel_vendor": "4.19.136 #2 SMP Jun 22 2024, Buildroot gcc 5.3.1",
+  "erase_bytes": 131072,
+  "flash_bytes": 268435456,
+  "mtd0_is_whole_flash": true,
+  "memory": { "ram": "0x80000000 + 0x20000000 (512 MiB)", "iram": "0x00200000 + 0x100000 (1 MiB, zte,iram)" },
+  "cpu": { "cores": 2, "cpu_ids": [5, 6], "idle": "arm,psci", "psci_suspend_params": ["0x00010000", "0x01010000"] },
+  "uboot_mtd": {
+    "name": "boot",
+    "mtd": 1,
+    "size_bytes": 2097152,
+    "sha256": "c97c8bf452b3cf62479e93ed5014b0496e5829fc6c69d6c47c47578f42d77c1e"
+  },
+  "uboot_internal_layout": {
+    "stage1": { "blocks": [0], "offset": "0x000000", "size_bytes": 131072, "write": false,
+      "sha256_head16": "2ddcc300c1116a01",
+      "note": "header starts 00020014..., ASCII '133s' at 0x0C; literal BTL@0x990f; 130413 non-FF bytes" },
+    "stage2": { "blocks": [1, 2, 3, 4, 5, 6], "offset": "0x020000", "size_bytes": 720896, "write": true,
+      "banner": "U-Boot 2021.01 (Jun 22 2024 - 04:07:24 +0000) @0x90fa8",
+      "versioninfo": "U-Boot SGUV2.0.0B07 20240622045713 0x200000 0x0 0x83 0x83",
+      "nonff_bytes_observed": [126811, 129164, 128012, 129856, 130903, 70814],
+      "signature_gate_strings": "NONE (no RSA Verify / nocheck / NotCheckSign in stage2) -> unsigned" },
+    "slot_area": { "blocks": [7, 8, 9, 10, 11], "offset": "0x0E0000", "size_bytes": 655360, "write": true,
+      "note": "all 0xFF (untouched) = 640 KiB free, room for dual 256 KiB slots with margin" },
+    "env": { "primary_block": 12, "primary_offset": "0x180000",
+      "redundant_offsets": ["0x1A0000", "0x1C0000", "0x1E0000"],
+      "size_bytes": 131072, "write": true,
+      "sha256_head16": { "0x180000": "0daf6be6c24d4c50", "redundant_x3": "fa43239bcee7b97c" },
+      "note": "4 copies of 128 KiB env; primary differs from the 3 identical backups" }
+  },
+  "env_snapshot": {
+    "baudrate": "115200",
+    "bootcmd": "zxboot",
+    "bootargs": "console=ttyAMA0,115200n8 rdinit=/sbin/init U-Boot SGUV2.0.0B07 20240622045713 0x200000 0x0 0x83 0x83  UpModeInfo=0x00000040 ",
+    "ext_args": "UpModeInfo=0x00000040",
+    "bootdelay": "1",
+    "ethaddr": "00:29:47:00:00:32",
+    "mtdids": "nand0=nand0",
+    "fdtcontroladdr": "9f635fc0",
+    "serverip": "192.168.1.100",
+    "ipaddr": "192.168.1.1"
+  },
+  "partitions_by_real_offset": [
+    { "mtd": 1, "name": "boot", "offset": "0x00000000", "size": "0x00200000", "role": "boot", "factory_only": false },
+    { "mtd": 3, "name": "kernel0", "offset": "0x00200000", "size": "0x02000000", "role": "kernel", "factory_only": false },
+    { "mtd": 6, "name": "kernel1", "offset": "0x02200000", "size": "0x02000000", "role": "kernel", "factory_only": false },
+    { "mtd": 7, "name": "others", "offset": "0x04200000", "size": "0x00600000", "role": "upgrade-state", "factory_only": false },
+    { "mtd": 2, "name": "parameter tags", "offset": "0x04800000", "size": "0x00400000", "role": "calibration", "factory_only": true },
+    { "mtd": 5, "name": "usercfg", "offset": "0x04C00000", "size": "0x00800000", "role": "config", "factory_only": false },
+    { "mtd": 4, "name": "middleware", "offset": "0x05400000", "size": "0x00400000", "role": "vendor", "factory_only": true },
+    { "mtd": 8, "name": "wlan", "offset": "0x05800000", "size": "0x00400000", "role": "wifi_calibration", "factory_only": true },
+    { "mtd": 9, "name": "phoneapp0", "offset": "0x05C00000", "size": "0x00200000", "role": "vendor", "factory_only": true },
+    { "mtd": 13, "name": "phoneapp1", "offset": "0x05E00000", "size": "0x00200000", "role": "vendor", "factory_only": true },
+    { "mtd": 10, "name": "osgi0", "offset": "0x06000000", "size": "0x01E00000", "role": "vendor", "factory_only": false },
+    { "mtd": 12, "name": "osgi1", "offset": "0x07E00000", "size": "0x01E00000", "role": "vendor", "factory_only": false },
+    { "mtd": 11, "name": "plugin_data", "offset": "0x09C00000", "size": "0x06300000", "role": "data", "factory_only": false },
+    { "mtd": 14, "name": "GN25L95_datas", "offset": "0x0FF00000", "size": "0x00100000", "role": "calibration", "factory_only": true }
+  ],
+  "partition_offset_note": "/proc/mtd 顺序是注册顺序，不等于偏移顺序；本表按 env mtdparts / DTB part@256 的真实偏移排列，累加正好 0x10000000。",
+  "dtb_findings": {
+    "source": "extracted from kernel0 partition FIT (offset 0x1E0), image fdt@133, load 0x82000000",
+    "model": "ZTE 133 / compatible zte,133",
+    "nand": "nand@01000000 (parallel NAND, status=disabled in base DTB), clocks nand/nand_x/ecc, resets top-reset, bbt-use-ram, max-banks=1, nand-ecc-strength-mask=0x00300000",
+    "spifc": "spifc@0x10d0f000 reg 0x10d0f000 len 0x40000, compatible zxic,zx-spifc, clocks wclk, spi-max-frequency 0x07735940, child spi-flash@0 compatible spi-nand freq 0x0632ea00, status=disabled in base DTB",
+    "mdio": "mdio@14f01000, mdio@14f02000",
+    "clocks": "top_fixed(osc25m, osc50m_clk), top_pll(2000m/lsp_2000m/1376m/fpp_2500m), lsp0_clk{timer0,uart0-2,spifc}, lsp1_clk{mdio0-1,i2c0-1,ssp0-1,zsi0-1,isi0-1}",
+    "partition_tables_in_chosen": "part@256 (15 partitions, matches this board) and part@128 (8 partitions: whole/boot/param/kern0/kern1/usercfg/others/wlan/gn25l95) -> 同族 128 MiB 变体",
+    "psci": "idle-states entry-method arm,psci"
+  },
+  "kernel_image_findings": {
+    "container": "kernel0 = 512 B ZTE header (magic 999999994444444455555555aaaaaaaa + 'V1.3.1') then standard FIT d00dfeed at 0x1E0",
+    "images": {
+      "kernel@133": "gzip, 4,773,817 B, load/entry 0x80080000, decompressed 10,602,504 B arm64 Image (magic at 0x38)",
+      "fdt@133 + 5 variants (product1/product3/00080002/00080003/00080030)": "uncompressed DTB, load 0x82000000",
+      "initramfs@133": "LZMA, 18,217,845 B"
+    },
+    "banner": "Linux version 4.19.136 (root@workStation) (gcc 5.3.1 Buildroot 2017.05) #2 SMP Sat Jun 22 04:55:07 UTC 2024",
+    "consequence": "ZX279133 与 ZX279132 关键差别：SG350H 的固件容器是明文 FIT（可解包/可自造），G7615V1 的容器是加密的"
+  },
+  "write_gates": {
+    "refuse_locked_flag": true,
+    "expected_flags": "0x400 on all mtd (MTD_CAP_PPLAIN_WRITE), no lock bit",
+    "whitelist_blocks_in_mtd1": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    "protected_blocks_in_mtd1": [0]
+  }
+}
