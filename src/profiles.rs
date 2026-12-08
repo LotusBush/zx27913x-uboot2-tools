@@ -1,0 +1,87 @@
+//! Device profiles. One framework, per-model tables.
+//! Source of truth mirrors profiles/*.json (verified from live dumps 2026-12-08).
+
+pub struct Region {
+    pub name: &'static str,
+    pub start: u64,
+    pub len: u64,
+    pub write: bool,
+    /// SHA-256 of the known-good factory content; empty = no fingerprint gate.
+    pub factory_sha256: &'static str,
+}
+
+pub struct Profile {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub soc: &'static str,
+    pub erase_bytes: u64,
+    /// MTD partition name that carries stage1/stage2/env.
+    pub boot_partition: &'static str,
+    pub regions: &'static [Region],
+    /// Env copies (start,len) - all must be rewritten together.
+    pub env_regions: &'static [(u64, u64)],
+    /// Free slot area (start,len) for our dual-slot images.
+    pub slot_area: (u64, u64),
+    pub slots: &'static [(u64, u64)],
+    pub slot_max_bytes: u64,
+    /// Partitions whose content must never be erased.
+    pub protected_partitions: &'static [&'static str],
+    pub stage2_banner: &'static str,
+}
+
+pub const SG350H: Profile = Profile {
+    id: "sg350h",
+    title: "ZTE ZXHN SG350H (ZX279133)",
+    soc: "ZX279133",
+    erase_bytes: 131072,
+    boot_partition: "boot",
+    regions: &[
+        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false,
+                 factory_sha256: "2ddcc300c1116a019e66a3cff88c836002dd6c26ed37f11cd2b26607c3656b39" },
+        Region { name: "stage2", start: 0x020000, len: 0xB0000, write: true,
+                 factory_sha256: "2d172097b30ff55fa3ba3068381c7f0fcfb08459aa4743525a6c9469ea1864e5" },
+        Region { name: "slot_area", start: 0x0E0000, len: 0xA0000, write: true, factory_sha256: "" },
+        Region { name: "env", start: 0x180000, len: 0x80000, write: true,
+                 factory_sha256: "" },
+    ],
+    env_regions: &[(0x180000, 0x20000), (0x1A0000, 0x20000), (0x1C0000, 0x20000), (0x1E0000, 0x20000)],
+    slot_area: (0x0E0000, 0xA0000),
+    slots: &[(0x0E0000, 0x40000), (0x120000, 0x40000)],
+    slot_max_bytes: 0x40000,
+    protected_partitions: &["parameter tags", "wlan", "GN25L95_datas", "middleware", "phoneapp0", "phoneapp1"],
+    stage2_banner: "U-Boot 2021.01",
+};
+
+pub const G7615V1: Profile = Profile {
+    id: "g7615v1",
+    title: "ZTE ZXHN G7615V1 (ZX279132)",
+    soc: "ZX279132",
+    erase_bytes: 131072,
+    boot_partition: "u-boot",
+    regions: &[
+        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false,
+                 factory_sha256: "dffb69461c41cc7b4ef498695cd189c76fd327f6c0869ba61efe2751a784a051" },
+        Region { name: "vendor_blobs", start: 0x020000, len: 0x40000, write: false,
+                 factory_sha256: "d0e8fbb5c51558b0b597b0c61c1685afcfe3274f83d988a570479eac0d991fef" },
+        Region { name: "stage2", start: 0x060000, len: 0x40000, write: true,
+                 factory_sha256: "ec804c26d17f47202086c9b7e53ac667db636dbce98d21fef51855147f7f7348" },
+        Region { name: "zboot_elf_pair", start: 0x140000, len: 0x80000, write: false,
+                 factory_sha256: "1da3853c6c7bbe299cae2ccd3abc6f107dda3fdbac8c6fd5ee252bfb7255dafe" },
+        Region { name: "slot_area", start: 0x1C0000, len: 0xC0000, write: true, factory_sha256: "" },
+        Region { name: "env", start: 0x280000, len: 0x20000, write: true, factory_sha256: "" },
+    ],
+    env_regions: &[(0x280000, 0x20000)],
+    slot_area: (0x1C0000, 0xC0000),
+    slots: &[(0x1C0000, 0x40000), (0x220000, 0x40000)],
+    slot_max_bytes: 0x40000,
+    protected_partitions: &["parameter tags", "wlan", "framework", "framework1", "dbus", "others"],
+    stage2_banner: "U-Boot 2016.01-rc3",
+};
+
+pub fn all() -> &'static [(&'static str, &'static Profile)] {
+    &[("sg350h", &SG350H), ("g7615v1", &G7615V1)]
+}
+
+pub fn get(id: &str) -> Option<&'static Profile> {
+    all().iter().find(|(k, _)| *k == id).map(|(_, p)| *p)
+}
