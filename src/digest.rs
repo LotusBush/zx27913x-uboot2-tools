@@ -248,3 +248,27 @@ mod tests {
         assert_eq!(crc32(b"123456789"), 0xcbf43926);
     }
 }
+
+#[cfg(test)]
+mod file_check {
+    #[test]
+    fn file_hash_against_known_value() {
+        let path = match std::env::var("ZX_TEST_FILE") {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        let expected = std::env::var("ZX_TEST_SHA256").unwrap_or_default();
+        let data = std::fs::read(&path).unwrap();
+        let got = super::sha256_hex(&data);
+        let mut s = super::Sha256::new();
+        for chunk in data.chunks(4096) {
+            s.update(chunk);
+        }
+        let streamed = s.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        eprintln!("file one-shot = {got}\nfile streamed  = {streamed}\nexpected       = {expected}");
+        assert_eq!(got, streamed);
+        if !expected.is_empty() {
+            assert_eq!(got, expected);
+        }
+    }
+}
