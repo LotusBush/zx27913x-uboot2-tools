@@ -48,7 +48,11 @@ struct Args {
 }
 
 fn parse(argv: &[String]) -> (String, Args) {
-    let Some(cmd) = argv.first() else { usage() };
+    // Bare invocation = auto-detect and show the machine (model/chip/RAM/flash).
+    let cmd = match argv.first() {
+        Some(c) => c.clone(),
+        None => "sysinfo".to_string(),
+    };
     let mut a = Args {
         profile: String::new(),
         out: String::new(),
