@@ -1,9 +1,13 @@
 [package]
 name = "zx-stock2ubi"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 license = "GPL-2.0-only"
 description = "Read-only-first flashing ecosystem for ZTE ZX279131/132/133 (profile driven)"
+
+[lib]
+name = "zx_stock2ubi"
+path = "src/lib.rs"
 
 [dependencies]
 libc = "0.2"
