@@ -35,8 +35,12 @@ pack=ZXB1 机型头打包。Gitea: jieme/zx-flashkit。
    @0x20000 纯裸码(u64 参数字组 dst/len/copy);g7615v1 stage1 密文流(UNKNOWN),
    vendor_blobs→stage2@0x60000,zboot_elf_pair@0x140000/0x180000=双槽 uImage 对。
    Syzygy M6.13-OPEN 实测契约:zboot 头包 uImage,load/entry 0x81000000,crc32 对上。
-2. U-Boot 移植基线：选 uboot 版本（参考 Syzygy 2021.01 / 原厂 banner 版本），MIPS 编译链，
-   串口 + SPI-NAND 驱动 + 双槽 bootm + 网络(web recovery)。
+2. U-Boot 移植基线（2026-12-08 定案）：**主线 U-Boot v2025.01 + aarch64-linux-gnu 13.3 工具链**
+   (Syzygy 实证 2025.01 可跑)。**SoC=ARM64 Cortex-A53**(勘误:非 MIPS)。
+   硬件事实(SG350H DTB 取证): DRAM 0x80000000+512MiB; stage1@0x88000000(ARMv8,
+   EL检测+vbar); NAND=**Denali**控制器 zxic,zx-denali-nand reg 0x1000000+data 0x1080000
+   (mainline 有 denali 驱动); 串口 PL011 0x10d0d000/0x10d0e000; mdio@14f01000/0x14f02000;
+   wdt@14f09000; efuse@14f11000; cpu 双核A53 OPP 500M-1.8G。
 3. 与刷写工具对接：产物过 ZXB1 pack 门禁 → 网页刷入 → B 槽兜底验证 → 逐步替换 B 槽。
 4. 全程从 dump 离线推导；设备只做一次性验证；写 boot 前必须全备份。
 

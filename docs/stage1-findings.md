@@ -1,3 +1,13 @@
+<!-- ERRATA 2026-12-08 20:54 by saiban -->
+> **重大勘误（objdump 实证）**：本报告把 stage1 反汇编为大端 MIPS 是**字节序错觉**。
+> ZX27913x 家族是 **ARM64 Cortex-A53**（ZWRT 官方：ZX279133=双核A53, ZX279132=四核A53）。
+> aarch64-linux-gnu-objdump 反汇编 sg350h stage1@0x88000000：
+> `b 0x88000800` 复位跳转 → `mrs x1,currentel` + EL3/EL2/EL1 三级 vbar 安装（标准 ARMv8 启动码）
+> → `pmcr_el0/pmcntenset_el0` 性能计数器 → 逐字节清零循环。数据区字面量 `ZXIC`/`BOOT`/`RSA2048`/`0001`
+> 就是报告里"133s/ZXIC/BOOTROM/RSA2048 头"的真身。
+> 所有 RAM 基址结论(0x88000000/0x88000800/0x81000000)与 env(pl011@10d0d000) 依然有效。
+> MIPS 指令流叙述作废；常量表/偏移表全部保留（它们是数据不是指令）。
+
 # ZX27913x 原厂 U-Boot stage1 交接取证（离线 dump 分析）
 
 日期：2026-12-08 · 构建节点 ubuntu-make · 素材 `/home/work/tmp/zx27913x/`。
