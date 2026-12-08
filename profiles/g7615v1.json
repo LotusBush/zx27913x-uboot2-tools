@@ -1,0 +1,70 @@
+{
+  "profile_id": "g7615v1",
+  "title": "ZTE ZXHN G7615V1 (ZX279132, aarch64, 512 MiB RAM)",
+  "verified_from": "live partition dump 2026-12-08 (/home/work/tmp/zx27913x/g7615v1, read-only)",
+  "soc": "ZX279132",
+  "arch": "aarch64",
+  "kernel_vendor": "4.19.136",
+  "erase_bytes": 131072,
+  "flash_bytes_reported_by_mtd0": 268435456,
+  "flash_bytes_real_at_least": 345873408,
+  "mtd0_is_whole_flash": false,
+  "uboot_mtd": {
+    "name": "u-boot",
+    "mtd": 1,
+    "size_bytes": 3145728,
+    "sha256": "88ddcca7ec60ab0e53eba52a7579a6b196e5ff717083441140abcb89bff1013d"
+  },
+  "uboot_internal_layout": {
+    "stage1": { "blocks": [0], "offset": "0x000000", "size_bytes": 131072, "write": false,
+      "note": "vendor BTL, initializes DDR; identify by SHA256, never erase" },
+    "vendor_blobs": { "blocks": [1, 2], "offset": "0x020000", "size_bytes": 262144, "write": false,
+      "note": "entropy 6.4-6.7 (compressed/encrypted), contains literal 'M6' at 0x201a7" },
+    "stage2": { "blocks": [3, 4], "offset": "0x060000", "size_bytes": 262144, "write": true,
+      "banner": "U-Boot 2016.01-rc3 (Apr 09 2024 - 19:22:31 +0800)",
+      "versioninfo": "U-Boot V2.0.0P1N51 20240409201022 0x4700000 0x1 0x83 0x8f 0x540000",
+      "nonff_bytes_observed": 215657 },
+    "vendor_zboot_elf_pair": { "blocks": [10, 11, 12, 13], "offset": "0x140000", "write": false,
+      "note": "two copies of an AArch64 ELF (e_machine=0xB7) behind ZTE header magic 11111111dddddddd3333333388888888; header carries date 2024-04-09 20:10:31" },
+    "slot_area": { "blocks": [14, 15, 16, 17, 18], "offset": "0x1C0000", "write": true,
+      "slots": { "A": "0x1C0000", "B": "0x220000" }, "max_image_bytes": 262144,
+      "note": "currently all 0xFF (never flashed)" },
+    "env": { "blocks": [20], "offset": "0x280000", "size_bytes": 131072, "write": true,
+      "crc": "crc32", "note": "plain text env, key=value NUL terminated" }
+  },
+  "env_snapshot": {
+    "baudrate": "115200",
+    "bootcmd": "setenv bootargs console=$(console) swiotlb=128 root=/dev/mtdblock13 ro rootfstype=jffs2 pcie_pme=nomsi  vid=91 mem=$(memsize) patch=9ef80000;bootm 0x88000240#conf@132SG;",
+    "console": "ttyAMA0,115200n8",
+    "memsize": "512M",
+    "bootdelay": "1",
+    "ver": "U-Boot 2016.01-rc3 (Apr 09 2024 - 19:22:31 +0800)",
+    "versioninfo": "U-Boot V2.0.0P1N51 20240409201022 0x4700000 0x1 0x83 0x8f 0x540000",
+    "ethaddr": "00:41:71:00:00:50"
+  },
+  "partitions": [
+    { "mtd": 1, "name": "u-boot", "offset": "0x00000000", "size": "0x00300000", "role": "boot", "factory_only": false },
+    { "mtd": 2, "name": "others", "offset": "0x00300000", "size": "0x00200000", "role": "spare", "factory_only": true },
+    { "mtd": 3, "name": "parameter tags", "offset": "0x00500000", "size": "0x00400000", "role": "calibration", "factory_only": true },
+    { "mtd": 4, "name": "wlan", "offset": "0x00900000", "size": "0x00400000", "role": "wifi_calibration", "factory_only": true },
+    { "mtd": 5, "name": "usercfg", "offset": "0x00D00000", "size": "0x00800000", "role": "config", "factory_only": false },
+    { "mtd": 6, "name": "framework", "offset": "0x01500000", "size": "0x01000000", "role": "vendor", "factory_only": true },
+    { "mtd": 7, "name": "framework1", "offset": "0x02500000", "size": "0x01000000", "role": "vendor", "factory_only": true },
+    { "mtd": 8, "name": "dbus", "offset": "0x03500000", "size": "0x00200000", "role": "vendor", "factory_only": true },
+    { "mtd": 9, "name": "kernel1", "offset": "0x03700000", "size": "0x03000000", "role": "kernel", "factory_only": false },
+    { "mtd": 10, "name": "kernel2", "offset": "0x06700000", "size": "0x03000000", "role": "kernel", "factory_only": false },
+    { "mtd": 11, "name": "plugin_data", "offset": "0x09700000", "size": "0x06800000", "role": "data", "factory_only": false },
+    { "mtd": 12, "name": "rootfs1", "offset": "0x0FF00000", "size": "0x02420000", "role": "rootfs", "factory_only": false },
+    { "mtd": 13, "name": "rootfs2", "offset": "0x12320000", "size": "0x02AC0000", "role": "rootfs", "factory_only": false }
+  ],
+  "image_format_findings": {
+    "kernel_partitions": "NOT uImage, NOT FIT, NOT arm64 Image: entropy 8.0 = encrypted vendor container; header magic pattern 999999994444444455555555aaaaaaaa then RSA signature blob",
+    "consequence": "vendor kernel cannot be reused for our own firmware; our chain boots our own FIT from the slot area",
+    "rootfs_active": "root=/dev/mtdblock13 (rootfs2), rootfstype=jffs2"
+  },
+  "write_gates": {
+    "refuse_locked_flag": true,
+    "expected_flags": "0x400 (MTD_CAP_PPLAIN_WRITE) on all mtd; no MTD_POWERUP_LOCK observed",
+    "protected_offsets": ["0x000000-0x05FFFF", "0x140000-0x1BFFFF", "mtd2,mtd3,mtd4,mtd6,mtd7,mtd8"]
+  }
+}
