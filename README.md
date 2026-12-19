@@ -1,100 +1,136 @@
-# zx27913x-uboot-tools (zx-uboot2-tools)
+# zx27913x-uboot2-tools
 
-ZTE ZX279131/132/133 一键备份 + 刷 U-Boot 工具（profile 驱动，单文件静态二进制，无外部依赖）。
-单文件静态 aarch64（musl）可执行程序，只依赖 libc 与通用 MTD 接口，可在 4.1 ~ 4.19 等不同 Linux 内核上直接运行。
+ZTE ZX279131/132/133（当前实机验证：SG350H / ZX279133）**不拆机、在原厂固件 Linux 下**
+一键备份分区 + 刷入第三方 U-Boot 的工具。
 
-## 运行
+- 单个静态 aarch64（musl）可执行文件，**无任何外部依赖**（不装包、不加载内核模块），只用 libc 与通用 MTD 接口，可跨不同 Linux 内核（4.19 / 7.3 实测）运行。
+- **只读优先**：先备份，再写；所有写入都有格式校验、地址校验、BootImageNum 门禁、逐块擦写 + 读回校验。
+- **profile 驱动**：按机型决定 U-Boot 写到哪、BootImageNum 在哪；其他机型加 profile 即可。
+- 启动不做机型门控：不能识别的机型也能正常打开页面做备份，只禁用「刷入 U-Boot」。
 
-设备上直接执行（无参数）→ 自动识别机型 → 启动 web 界面 `http://<设备IP>:3333/`，默认在「① 备份」页。
+## 使用（3 步）
 
-```sh
-./zx27913x-uboot-tools                 # 自动识别 + web (0.0.0.0:3333)
-./zx27913x-uboot-tools serve --profile sg350h
-```
+1. 把二进制传到设备上并执行（不带参数）：
 
-流程：**① 备份（默认页） → 下一步 → ② 刷入 U-Boot（按机型动态显示）**。
+   ```sh
+   chmod +x /tmp/zx          # 任意名字，示例用 /tmp/zx
+   /tmp/zx                   # 自动识别机型 + 启动 Web，监听 0.0.0.0:3333
+   ```
 
-## 刷 U-Boot（按机型决定写入位置）
+   终端会打印识别结果（机型 / 内核 / 保留分区特征命中情况）。
 
-Profile 里用 `uboot_target` / `bootimagenum` 定义每台机器：
+2. 浏览器打开 `http://<设备IP>:3333/`，默认在 **① 备份** 页。
+   逐分区「下载」（建议全部保存），或切到「区域」页下载 boot 内偏移分区。
 
-| 字段 | 含义 | sg350h |
-|---|---|---|
-| `uboot_target.label` | 展示编号 | `mt3` |
-| `uboot_target.partition` | /proc/mtd 分区名（原厂布局） | `kernel0` |
-| `uboot_target.offset` / `max_bytes` | 分区内写入起点/最大长度 | `0` / `0x200000`（2 MiB） |
-| `bootimagenum.label` | 展示编号 | `mt7` |
-| `bootimagenum.partition` | 标记所在分区 | `others` |
-| `bootimagenum.offset` | `BootImageNum=` 的偏移 | `0x16` |
-| `bootimagenum.required` | 写 U-Boot 前必须等于的值 | `0` |
+3. 点 **下一步** → 确认已完成备份 → 进入 **② 刷入 U-Boot**：
+   - 上传 U-Boot 镜像（SG350H 用 [zwrt-uboot2](https://github.com/LotusBush/zwrt-uboot2) 的 `sg350h_loader_slot.bin`；必须是 ZTE slot 格式：`0x99999999 44444444 55555555 aaaaaaaa` 头 + FIT `d00dfeed@0x1e0`，≤ 2 MiB）；
+   - 输入确认词 `FLASH` → 点「开始刷写」；
+   - 日志会显示镜像校验、BootImageNum 读取/改写、逐块擦写与读回结果。
 
-### SG350H 刷写页（只需上传 U-Boot 镜像）
+   页面顶部会实时显示当前 `BootImageNum` 实测值。
 
-**mt7（others）没有加密**：6 MiB 分区里只有 132 字节非 0xFF（开头 120 字节明文
-`UpModeInfo=...,BootImageNum=0x00000000,DownloadState=...` 文本 + 0x580000 处的 `ZXICVID`），
-所以不需要上传 mt7 镜像：
+## SG350H 刷写流程做了什么
 
-1. **U-Boot 镜像** — 写入 **mt3（kernel0）前 2 MiB**：
-   - 校验 ZTE slot 格式：`0x99999999 44444444 55555555 aaaaaaaa` 头 + FIT `d00dfeed` @0x1e0，大小 ≤ 2 MiB（`sg350h_loader_slot.bin`）；
-   - **写入前实时读取 `BootImageNum`**（others 偏移 0x16 的 `BootImageNum=0xXXXXXXXX`）：
-     - 已为 `0` → 直接写；
-     - 不为 `0` → 自动**原地改写**为 `0x00000000`（仅替换这 8 位十六进制数字，读首擦除块→改值→擦写回→复读校验），
-       others 的其它内容（ZXICVID 等）原样保留；改写失败或仍不为 0 则拒绝写 U-Boot；
-   - 按 128 KiB 擦除块擦除→写入（0xFF 补齐 2 MiB）→逐块读回校验。
+**写入位置**：物理地址 **0x200000** 起 2 MiB（原厂分区表里叫 `kernel0` / mt3；ZWRT 布局里叫
+`loader`；ZWRT 官方布局里叫 `ubiconcat0` 的前 2 MiB）。按物理地址+大小定位，不依赖分区名或索引。
 
-页面顶部显示当前 `BootImageNum` 实测值；模型不同、`flash_form` 不同，第二步显示的上传项与写入目标自动不同（其他机型配自己的 `partition/offset/label` 即可）。
-（兼容保留：若服务端收到手工 staged 的 `mt7.bin` 仍会先按整分区/状态头校验写入。）
+**刷写前门禁**：
 
-## 机型识别：按保留分区的物理地址+大小（sg350h 统一一个 profile）
+| 检查 | 说明 |
+|---|---|
+| U-Boot 镜像格式 | ZTE slot 头 + FIT `d00dfeed@0x1e0`，`0x1e4 ≤ 大小 ≤ 2 MiB` |
+| `BootImageNum` | 读 `others`（mt7，物理 0x4200000，6 MiB）偏移 0x16 的 `BootImageNum=0xXXXXXXXX` 文本；**必须等于 0** 才允许写 U-Boot |
+| BootImageNum 自动归零 | 不为 0 时原地改写为 `0x00000000`（只替换那 8 位十六进制，其它字节如 `ZXICVID` 原样保留；读首擦除块→改值→擦写→读回复核），无需上传 mt7 镜像 |
+| 目标权限 | 目标分区必须是可写 MTD（`flags` 有 `MTD_WRITEABLE`）；只读分区直接拒绝并给出原因（不绕过内核） |
+| 写入 + 校验 | 按 128 KiB 擦除块擦除 → 0xFF 补齐写入 2 MiB → 逐块读回校验；任一步失败立即报错 |
 
-不再用「分区数量 / 全表顺序 / 分区名」认机型。SG350H 只看三个固件布局共有的**保留分区
-物理地址+大小**（`/sys/class/mtd/mtdN/offset` + `size`）：
+`others`（mt7）**未加密**：6 MiB 中仅约 132 字节非 0xFF，开头就是明文状态文本
+（`UpModeInfo=...,BootImageNum=0x00000000,DownloadState=...`），所以可安全原地改值。
+
+## 机型识别（物理地址+大小，不看分区数量/顺序/名字）
+
+SG350H 的识别特征是三个固件布局（原厂 15 分区、ZWRT 官方 7 分区、自编 ZWRT 9 分区）都相同的
+**保留分区物理地址+大小**（取 `/sys/class/mtd/mtdN/offset` 与 `size`）：
 
 | 保留分区 | 物理地址 | 大小 |
 |---|---|---|
 | boot | 0x00000000 | 2 MiB |
 | kernel1 | 0x02200000 | 32 MiB |
-| others（mt7，`BootImageNum=` 文本特征） | 0x04200000 | 6 MiB |
+| others（mt7） | 0x04200000 | 6 MiB |
 | parameter tags | 0x04800000 | 4 MiB |
 | GN25L95_datas | 0x0ff00000 | 1 MiB |
 
-五项地址+大小全对、且 `others` 开头确有 ASCII `BootImageNum=` 即判定为 `sg350h`。
-这样**原厂 15 分区、ZWRT 官方 7 分区、自编译 ZWRT 9 分区**都命中同一 profile，不分别写死签名。
+5 项全部命中 + `others` 开头含 ASCII `BootImageNum=` → 识别为 `sg350h`。
 
-写入目标也按物理地址定位（不看分区名/序号）：U-Boot 写物理 **0x200000** 起 2 MiB
-（原厂分区叫 kernel0，自编 ZWRT 叫 loader，ZWRT 官方叫 ubiconcat0）；BootImageNum 在
-物理 0x4200000 的 others（mt7）偏移 0x16。权限仍由内核准：只读分区（flags 无 MTD_WRITEABLE）
-直接返回明确的「只读分区」错误。
+注意：**`/proc/mtd` 的编号顺序不是物理顺序**（例如原厂 `parameter tags` 排在 mtd2，物理地址却是
+0x4800000）。工具只认地址+大小。
 
-## 其他机型 / 旧流程
+## 只读分区说明
 
-`g7615v1`（3 MiB boot，zte3m：stage2 + 槽位 + 厂商区保留）、`skd848`（standard）仍走 boot 分区 stage2 合成/校验流程；profile 未配置 `uboot_target` 时保持原行为。
+若设备 DTS 把目标分区设成 `read-only`（`flags` 无 `MTD_WRITEABLE`，如自编译 ZWRT 的
+`loader`/`others`），Linux 内核会拒绝写打开，工具会返回明确错误：
 
-## 启动不设门禁（通用 Linux 工具）
+> 拒绝: mt3（loader，mtd1）是只读分区（DTS read-only，flags 无 MTD_WRITEABLE），Linux 下无法写入；请用 U-Boot Web recovery 更新，或使用可写该分区的固件布局。
 
-- `./zx27913x-uboot-tools`（裸启动 = `serve`）**不做启动门控**：自动识别失败的机型回落 `generic`
-  profile 照常打开 Web 页面，默认在备份页，**备份/查看分区可用**。
-- 机型未适配的门禁只放在「刷入 U-Boot」步骤：点「下一步」进入第二步时页面直接显示
-  「当前机型尚未适配：无法在此刷写 U-Boot。备份功能可正常使用」，不提供上传口，
-  `POST /api/flash` 也会拒写。适配新机型只需补一个 profile（`uboot_target` / `bootimagenum`）。
+原厂固件与 ZWRT 官方固件的 `kernel0` 可写，可正常刷入。（不需要为自己的固件改 DTS；工具定位是
+原厂/ZWRT 官方固件免拆机刷 U-Boot。）
 
-## 安全门禁
+## 命令行参考
 
-1. **只读优先**：`info` / `check` / `env-dump` / `backup` 不写一个字节。
-2. **机型自动识别**：/proc/mtd 分区签名 + stage1 指纹，无唯一匹配不猜。
-3. **写入范围校验**：目标分区必须存在且 `offset+max_bytes ≤ 分区大小`。
-4. **镜像格式校验**：U-Boot 必须是 ZTE slot + FIT；mt7 镜像必须 BootImageNum=0。
-5. **BootImageNum 门禁**：写 U-Boot 前实时读取，必须为 0。
-6. **逐擦除块擦写 + 读回校验**，坏块即止。
+```text
+zx27913x-uboot-tools                       # 裸执行 = 自动识别 + serve（web 3333）
+zx27913x-uboot-tools sysinfo               # 打印识别结果、机型头、实测分区表(offset/size)
+zx27913x-uboot-tools info    [--profile id]# 分区/受保护区域状态（只读）
+zx27913x-uboot-tools probe                 # 列出所有 mtd 的字符/块设备与 flags（只读）
+zx27913x-uboot-tools backup  --out <dir> [--only mtd0,mtd1,...]   # 备份到目录
+zx27913x-uboot-tools hash    --profile id  # stage 区域 sha256（只读）
+zx27913x-uboot-tools env-dump / env-set    # 环境变量读取/写入（旧流程）
+zx27913x-uboot-tools serve   [--listen 0.0.0.0:3333] [--staging-dir /var/tmp/zx-stage]
+zx27913x-uboot-tools flash   --confirm FLASH --base <boot备份> [--stage2 ...]  # 旧流程
+zx27913x-uboot-tools pack    --model <id> --stage2 <raw.bin> --out <packed.bin>
+```
+
+`--profile` 可选，不传时自动识别。可用 profile：`sg350h`、`g7615v1`、`skd848`、`generic`。
+
+## profile 字段（适配新机型）
+
+| 字段 | 含义 |
+|---|---|
+| `phys_features: &[(offset, size)]` | 机型识别用的保留分区地址+大小，必须全部命中 |
+| `uboot_target: { label, partition, offset, max_bytes, phys }` | U-Boot 写入目标；`phys` 是物理起始地址（跨布局定位），`max_bytes` 一般 2 MiB |
+| `bootimagenum: { label, partition, offset, required, phys, size }` | BootImageNum 标记位置（物理地址+分区大小+分区内偏移）与要求值 |
+| `bootimagenum` 内容特征 | 该分区开头必须存在 ASCII `BootImageNum=`，否则不认该 profile |
+
+其他字段（regions/slots/env 等）沿用旧流程，详见 `src/profiles.rs`。
 
 ## 构建
 
 ```sh
-cargo build --release --target aarch64-unknown-linux-musl   # 静态、strip
+# 需要 Rust + aarch64-unknown-linux-musl target
+cargo build --release --target aarch64-unknown-linux-musl
+# 产物：target/aarch64-unknown-linux-musl/release/zx27913x-uboot-tools（~561 KB，静态、stripped）
+cargo test --lib     # 单元测试
 ```
 
-## Profiles
+## 目录
 
-`profiles/sg350h.json`、`profiles/g7615v1.json`、`profiles/skd848.json` 为只读取证记录；代码内 `src/profiles.rs` 为运行时源（两处同步维护）。
+```
+src/main.rs       入口/子命令
+src/web.rs        Web UI + 刷 U-Boot 流程（上传/校验/BootImageNum/擦写读回）
+src/detect.rs     机型识别（物理地址特征 + BootImageNum 内容 + stage1 指纹）
+src/profiles.rs   机型 profile 表（运行时数据源）
+src/mtd.rs        通用 MTD 读写（/proc/mtd、/sys/class/mtd、/dev/mtdN、/dev/mtdblockN）
+src/ops.rs        备份/区域写入/校验
+src/env.rs        环境变量读写
+src/index.html    Web 页面
+profiles/*.json   实测布局取证记录（历史）
+docs/             早期调研/架构文档（历史取证）
+```
 
-许可：GPL-2.0-only。
+## 版本
+
+- **v1.0.0**（2026-12-19）：SG350H 原厂固件实测通过；物理地址+大小机型识别；统一 `sg350h` profile（原厂 / ZWRT 官方 / 自编 ZWRT 布局通用）；BootImageNum 自动原地归零；启动不设门控、未适配机型仍可备份。
+
+## 许可
+
+GPL-2.0-only。
