@@ -167,13 +167,36 @@ fn parse_bootimage_num(buf: &[u8], off: u64) -> Option<u32> {
     u32::from_str_radix(&hex, 16).ok()
 }
 
+/// 原地改写 `BootImageNum=0xXXXXXXXX` 的值（仅覆盖 8 位十六进制数字，长度不变）。
+fn patch_bootimage_num_value(buf: &mut [u8], off: u64, value: u32) -> io::Result<()> {
+    let o = off as usize;
+    if buf.get(o..o + 13) != Some(&b"BootImageNum="[..]) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("偏移 0x{:x} 不是 BootImageNum= 文本", off)));
+    }
+    let v = o + 13;
+    if buf.get(v..v + 2) != Some(&b"0x"[..]) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "BootImageNum= 后不是 0x 十六进制值"));
+    }
+    let h = v + 2;
+    let mut end = h;
+    while end < buf.len() && (buf[end] as char).is_ascii_hexdigit() {
+        end += 1;
+    }
+    if end - h != 8 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("BootImageNum 值宽 {} 位（期望 8 位），不盲改", end - h)));
+    }
+    let s = format!("{:08x}", value);
+    buf[h..end].copy_from_slice(s.as_bytes());
+    Ok(())
+}
+
 fn bootimage_status_text(spec: &BootImageNumSpec) -> String {
     match bootimage_num_live(spec) {
         Ok(v) => format!(
             "当前 {} BootImageNum = 0x{:08x}（{}）",
             spec.label,
             v,
-            if v == spec.required { "满足，可直接写 U-Boot" } else { "不满足：先上传该分区镜像复写为 0" }
+            if v == spec.required { "满足，可直接写 U-Boot" } else { "非 0：写入 U-Boot 前自动原地改写为 0" }
         ),
         Err(e) => format!("读取 {} BootImageNum 失败：{e}", spec.label),
     }
@@ -187,8 +210,8 @@ fn flash_hint(p: &Profile) -> String {
         );
         if let Some(b) = &p.bootimagenum {
             s.push_str(&format!(
-                "<p class=\"hint\">① 上传 {}（{} 分区）镜像把 BootImageNum 复写为 {}；② 上传 U-Boot 镜像写入 {}。写入 U-Boot 前会再次读取 BootImageNum，不为 {} 直接拒写。</p>",
-                b.label, b.partition, b.required, t.label, b.required
+                "<p class=\"hint\">{}（{} 分区）未加密（文本状态头）：写入 U-Boot 前自动读取 BootImageNum，若不为 {} 则原地改写为 {}（只改该文本值，保留 {} 其他内容），无需上传 mt7 镜像。</p>",
+                b.label, b.partition, b.required, b.required, b.partition
             ));
         }
         return s;
@@ -201,9 +224,8 @@ fn flash_form_html(ctx: &Ctx) -> String {
     if let Some(t) = &p.uboot_target {
         if let Some(b) = &p.bootimagenum {
             return format!(
-                "<div class=\"row\"><div><label>① {}（{}）镜像 — 复写 BootImageNum={}</label><input type=\"file\" id=\"mt7.bin\" data-upload=\"mt7.bin\"><p class=\"hint\">{}</p></div><div><label>② U-Boot 镜像 — 写入 {}（{}）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"><p class=\"hint\">ZTE slot 镜像（0x99999999 头 + FIT d00dfeed@0x1e0，≤ {}）；写入前读取 BootImageNum 必须为 {}。</p></div></div>",
-                b.label, b.partition, b.required, bootimage_status_text(b),
-                t.label, t.partition, human(t.max_bytes), b.required
+                "<div class=\"row\"><div><label>U-Boot 镜像 — 写入 {}（{}）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"><p class=\"hint\">{}；写入前 BootImageNum 非 {} 会自动原地改为 {}。镜像须为 ZTE slot（0x99999999 头 + FIT d00dfeed@0x1e0，≤ {}）。</p></div></div>",
+                t.label, t.partition, bootimage_status_text(b), b.required, b.required, human(t.max_bytes)
             );
         }
         return format!(
@@ -546,18 +568,35 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
         }
     }
 
-    // 写 U-Boot 前必须读取 BootImageNum 并核对
+    // 写 U-Boot 前必须读取 BootImageNum 并核对；不等于 required 时原地改写成 required
+    // （others 是明文文本状态头，只改首擦除块里的那 8 位十六进制值，其余字节原样保留）
     if let Some(spec) = spec {
         let live = bootimage_num_live(spec)?;
         log.push(&format!(
             "读取 {} BootImageNum = 0x{:08x}（要求 0x{:08x}）{}",
-            spec.label, live, spec.required, if live == spec.required { " ✓" } else { " ✗" }
+            spec.label, live, spec.required, if live == spec.required { " ✓" } else { " ✗ → 原地改为 0" }
         ));
         if live != spec.required {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("BootImageNum 不是 {}，拒绝写 U-Boot；请先上传 {} 镜像复写为 {}", spec.required, spec.label, spec.required),
-            ));
+            let parts = mtd::discover()?;
+            let opart = parts
+                .iter()
+                .find(|p| p.name == spec.partition)
+                .cloned()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{}'", spec.partition)))?;
+            let omtd = Mtd::open(opart.clone())?;
+            let es = omtd.erase_size();
+            let mut block = omtd.read(0, es)?;
+            if block.len() < es {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{} 首擦除块读取不完整", spec.partition)));
+            }
+            patch_bootimage_num_value(&mut block, spec.offset, spec.required)?;
+            ops::write_region(&omtd, 0, es as u64, &block)?;
+            log.push(&format!("{}（{}）首擦除块 BootImageNum 原地改写为 0x{:08x}，读回校验通过", spec.label, spec.partition, spec.required));
+            let back = bootimage_num_live(spec)?;
+            log.push(&format!("复读 {} BootImageNum = 0x{:08x} {}", spec.label, back, if back == spec.required { "✓" } else { "✗" }));
+            if back != spec.required {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("BootImageNum 改写后仍不是 {}", spec.required)));
+            }
         }
     }
 

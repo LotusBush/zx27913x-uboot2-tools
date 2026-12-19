@@ -28,17 +28,22 @@ Profile 里用 `uboot_target` / `bootimagenum` 定义每台机器：
 | `bootimagenum.offset` | `BootImageNum=` 的偏移 | `0x16` |
 | `bootimagenum.required` | 写 U-Boot 前必须等于的值 | `0` |
 
-### SG350H 刷写页（两个上传口）
+### SG350H 刷写页（只需上传 U-Boot 镜像）
 
-1. **① mt7（others）镜像** — 复写 `BootImageNum=0`：
-   - 接受整分区镜像（6 MiB，如 `mtd7.bin`）或 ≤ 一个擦除块（128 KiB）的状态镜像；
-   - 校验镜像内 `BootImageNum=0x00000000` 后才写入；整分区写满，小镜像只写首个擦除块（保留 others 内 ZXICVID 等其它块）。
-2. **② U-Boot 镜像** — 写入 **mt3（kernel0）前 2 MiB**：
+**mt7（others）没有加密**：6 MiB 分区里只有 132 字节非 0xFF（开头 120 字节明文
+`UpModeInfo=...,BootImageNum=0x00000000,DownloadState=...` 文本 + 0x580000 处的 `ZXICVID`），
+所以不需要上传 mt7 镜像：
+
+1. **U-Boot 镜像** — 写入 **mt3（kernel0）前 2 MiB**：
    - 校验 ZTE slot 格式：`0x99999999 44444444 55555555 aaaaaaaa` 头 + FIT `d00dfeed` @0x1e0，大小 ≤ 2 MiB（`sg350h_loader_slot.bin`）；
-   - **写入前必读设备当前 `BootImageNum`，必须为 `0`** 才允许写 U-Boot；不是 0 直接拒写并提示先上传 mt7 镜像；
+   - **写入前实时读取 `BootImageNum`**（others 偏移 0x16 的 `BootImageNum=0xXXXXXXXX`）：
+     - 已为 `0` → 直接写；
+     - 不为 `0` → 自动**原地改写**为 `0x00000000`（仅替换这 8 位十六进制数字，读首擦除块→改值→擦写回→复读校验），
+       others 的其它内容（ZXICVID 等）原样保留；改写失败或仍不为 0 则拒绝写 U-Boot；
    - 按 128 KiB 擦除块擦除→写入（0xFF 补齐 2 MiB）→逐块读回校验。
 
 页面顶部显示当前 `BootImageNum` 实测值；模型不同、`flash_form` 不同，第二步显示的上传项与写入目标自动不同（其他机型配自己的 `partition/offset/label` 即可）。
+（兼容保留：若服务端收到手工 staged 的 `mt7.bin` 仍会先按整分区/状态头校验写入。）
 
 ## 其他机型 / 旧流程
 
