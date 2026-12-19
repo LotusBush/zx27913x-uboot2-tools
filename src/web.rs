@@ -645,3 +645,22 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
     log.push("刷写完成；重启后由新 U-Boot 接管。");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generic_profile_is_gated_only_on_flash_step() {
+        let g = crate::profiles::get("generic").unwrap();
+        let hint = flash_hint(g);
+        assert!(hint.contains("尚未适配"), "hint={hint}");
+        assert!(hint.contains("备份"), "hint={hint}");
+        let ctx = Ctx { profile: g, staging: "/tmp/x".into(), header: String::new() };
+        let form = flash_form_html(&ctx);
+        assert!(form.contains("无法刷写 U-Boot"), "form={form}");
+        assert!(form.contains("备份可以使用"), "form={form}");
+        assert!(!form.contains("data-upload"), "unadapted must not expose upload fields");
+        assert!(g.uboot_target.is_none());
+    }
+}

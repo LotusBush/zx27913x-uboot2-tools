@@ -63,6 +63,14 @@ Linux 下写打开直接 `Permission denied`。因此该布局下工具能识别
 
 `g7615v1`（3 MiB boot，zte3m：stage2 + 槽位 + 厂商区保留）、`skd848`（standard）仍走 boot 分区 stage2 合成/校验流程；profile 未配置 `uboot_target` 时保持原行为。
 
+## 启动不设门禁（通用 Linux 工具）
+
+- `./zx27913x-uboot-tools`（裸启动 = `serve`）**不做启动门控**：自动识别失败的机型回落 `generic`
+  profile 照常打开 Web 页面，默认在备份页，**备份/查看分区可用**。
+- 机型未适配的门禁只放在「刷入 U-Boot」步骤：点「下一步」进入第二步时页面直接显示
+  「当前机型尚未适配：无法在此刷写 U-Boot。备份功能可正常使用」，不提供上传口，
+  `POST /api/flash` 也会拒写。适配新机型只需补一个 profile（`uboot_target` / `bootimagenum`）。
+
 ## 安全门禁
 
 1. **只读优先**：`info` / `check` / `env-dump` / `backup` 不写一个字节。
