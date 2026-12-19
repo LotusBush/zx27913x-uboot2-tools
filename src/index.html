@@ -77,7 +77,7 @@ footer{text-align:center;font-size:12px;color:#7a8696;padding:8px 0 24px}
 
 <div id="s2" class="step card">
   <h2>第二步 · 刷入第三方 U-Boot <span class="pill">只动 {{BOOT}} 的 stage2 / 槽位</span></h2>
-  <p class="hint">服务端直接从设备现读 boot 基底，与你的固件逐字节合成并核对：stage1 与厂商区域一字不差、stage1 必须是收录过的已知板子、stage2 内必须能发现 U-Boot 标志——任何一条不满足直接拒写。写入只发生在可写的 stage2 与槽位（备用槽先写），逐擦除块读回校验。</p>
+  {{FLASHHINT}}
   {{FLASHFORM}}
   <label>确认词（必须输入 FLASH）</label><input type="text" id="cf" placeholder="FLASH">
   <p><button class="act" onclick="flash()">开始刷写</button> <button class="gray" onclick="go(1)">← 返回备份</button></p>
@@ -136,9 +136,8 @@ async function post(url,body){const r=await fetch(url,{method:'POST',body:body||
 async function flash(){
   const box=document.getElementById('flashlog');box.textContent='';
   let any=false;
-  for(const n of ['uboot.bin','stage2.bin','slot0.bin','slot1.bin']){
-    const el=document.getElementById(n); if(!el) continue;
-    const f=el.files[0]; if(f){ any=true; box.textContent+=(await post('/api/stage?name='+n,f))+'\n'; }
+  for(const el of document.querySelectorAll('input[type=file][data-upload]')){
+    const f=el.files[0]; if(f){ any=true; box.textContent+=(await post('/api/stage?name='+encodeURIComponent(el.dataset.upload),f))+'\n'; }
   }
   if(!any){box.className='bad';box.textContent='请先选择固件文件';return;}
   const r=await post('/api/flash?confirm='+encodeURIComponent(document.getElementById('cf').value));

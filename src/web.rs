@@ -9,7 +9,7 @@
 use crate::env as envmod;
 use crate::mtd::{self, Mtd};
 use crate::ops::{self, Log};
-use crate::profiles::Profile;
+use crate::profiles::{BootImageNumSpec, Profile, UbootTarget};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::FileExt;
@@ -145,15 +145,80 @@ fn stage_path(ctx: &Ctx, name: &str) -> String {
     format!("{}/{}", ctx.staging, sanitize(name))
 }
 
-fn flash_form_html(p: &Profile) -> String {
+fn bootimage_num_live(spec: &BootImageNumSpec) -> io::Result<u32> {
+    let (head, _) = mtd::read_head_by_name(spec.partition, 512)?;
+    parse_bootimage_num(&head, spec.offset).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} 里未解析到 BootImageNum=（偏移 0x{:x}）", spec.partition, spec.offset),
+        )
+    })
+}
+
+fn parse_bootimage_num(buf: &[u8], off: u64) -> Option<u32> {
+    let s = buf.get(off as usize..)?;
+    let s = s.strip_prefix(b"BootImageNum=")?;
+    let s = std::str::from_utf8(s.get(..std::cmp::min(16, s.len()))?).ok()?;
+    let s = s.strip_prefix("0x").unwrap_or(s);
+    let hex: String = s.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+    if hex.is_empty() {
+        return None;
+    }
+    u32::from_str_radix(&hex, 16).ok()
+}
+
+fn bootimage_status_text(spec: &BootImageNumSpec) -> String {
+    match bootimage_num_live(spec) {
+        Ok(v) => format!(
+            "当前 {} BootImageNum = 0x{:08x}（{}）",
+            spec.label,
+            v,
+            if v == spec.required { "满足，可直接写 U-Boot" } else { "不满足：先上传该分区镜像复写为 0" }
+        ),
+        Err(e) => format!("读取 {} BootImageNum 失败：{e}", spec.label),
+    }
+}
+
+fn flash_hint(p: &Profile) -> String {
+    if let Some(t) = &p.uboot_target {
+        let mut s = format!(
+            "<p class=\"hint\">刷入只写 <b>{}</b>（{} 分区 offset 0x{:x}，{}）；写入前读取 BootImageNum 核对，逐擦除块擦写后读回校验。</p>",
+            t.label, t.partition, t.offset, human(t.max_bytes)
+        );
+        if let Some(b) = &p.bootimagenum {
+            s.push_str(&format!(
+                "<p class=\"hint\">① 上传 {}（{} 分区）镜像把 BootImageNum 复写为 {}；② 上传 U-Boot 镜像写入 {}。写入 U-Boot 前会再次读取 BootImageNum，不为 {} 直接拒写。</p>",
+                b.label, b.partition, b.required, t.label, b.required
+            ));
+        }
+        return s;
+    }
+    "<p class=\"hint\">服务端直接从设备现读 boot 基底，与你的固件逐字节合成并核对：stage1 与厂商区域一字不差、stage1 必须是收录过的已知板子、stage2 内必须能发现 U-Boot 标志——任何一条不满足直接拒写。写入只发生在可写的 stage2 与槽位（备用槽先写），逐擦除块读回校验。</p>".to_string()
+}
+
+fn flash_form_html(ctx: &Ctx) -> String {
+    let p = ctx.profile;
+    if let Some(t) = &p.uboot_target {
+        if let Some(b) = &p.bootimagenum {
+            return format!(
+                "<div class=\"row\"><div><label>① {}（{}）镜像 — 复写 BootImageNum={}</label><input type=\"file\" id=\"mt7.bin\" data-upload=\"mt7.bin\"><p class=\"hint\">{}</p></div><div><label>② U-Boot 镜像 — 写入 {}（{}）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"><p class=\"hint\">ZTE slot 镜像（0x99999999 头 + FIT d00dfeed@0x1e0，≤ {}）；写入前读取 BootImageNum 必须为 {}。</p></div></div>",
+                b.label, b.partition, b.required, bootimage_status_text(b),
+                t.label, t.partition, human(t.max_bytes), b.required
+            );
+        }
+        return format!(
+            "<div class=\"row\"><div><label>U-Boot 镜像 — 写入 {}（{}）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"><p class=\"hint\">写入 offset 0x{:x}，最多 {}。</p></div></div>",
+            t.label, t.partition, t.offset, human(t.max_bytes)
+        );
+    }
     let s2 = p.regions.iter().find(|r| r.name == "stage2");
     match p.flash_form {
         "standard" => format!(
-            "<div class=\"row\"><div><label>第三方 U-Boot 固件（标准 {} 整 boot 镜像，或 stage2 区 {} 镜像）</label><input type=\"file\" id=\"uboot.bin\"></div></div>",
+            "<div class=\"row\"><div><label>第三方 U-Boot 固件（标准 {} 整 boot 镜像，或 stage2 区 {} 镜像）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"></div></div>",
             human(p.regions.iter().map(|r| r.start + r.len).max().unwrap_or(0)),
             s2.map(|r| human(r.len)).unwrap_or_default()),
         "zte3m" => format!(
-            "<div class=\"row\"><div><label>stage2 镜像（0x{:x}，{}，可写）</label><input type=\"file\" id=\"stage2.bin\"></div><div><label>槽 A 镜像（可选，{}）</label><input type=\"file\" id=\"slot0.bin\"></div></div><div class=\"row\"><div><label>槽 B 镜像（可选，{}）</label><input type=\"file\" id=\"slot1.bin\"></div></div>",
+            "<div class=\"row\"><div><label>stage2 镜像（0x{:x}，{}，可写）</label><input type=\"file\" id=\"stage2.bin\" data-upload=\"stage2.bin\"></div><div><label>槽 A 镜像（可选，{}）</label><input type=\"file\" id=\"slot0.bin\" data-upload=\"slot0.bin\"></div></div><div class=\"row\"><div><label>槽 B 镜像（可选，{}）</label><input type=\"file\" id=\"slot1.bin\" data-upload=\"slot1.bin\"></div></div>",
             s2.map(|r| r.start).unwrap_or(0), s2.map(|r| human(r.len)).unwrap_or_default(),
             human(p.slots.first().map(|s| s.1).unwrap_or(0)), human(p.slots.get(1).map(|s| s.1).unwrap_or(0))),
         _ => "<p class=\"bad\" style=\"font-size:14px\">此机型 boot 区按厂商文档红线不开放写入（mtd0/mtd1 永不擦写）。适配的第三方 U-Boot 由 zx27913x-uboot 项目产出后，此处开放刷入。</p>".to_string(),
@@ -201,7 +266,7 @@ fn handle(mut stream: TcpStream, ctx: &Ctx) -> io::Result<()> {
                     r.name, r.start, r.len, human(r.len), if r.write { "ok" } else { "bad" }, if r.write { "可写" } else { "只读" }, r.name
                 ));
             }
-            let flash_form = flash_form_html(ctx.profile);
+            let flash_form = flash_form_html(ctx);
             let page = PAGE
                 .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
                 .replace("{{PROFILE}}", ctx.profile.id)
@@ -212,6 +277,7 @@ fn handle(mut stream: TcpStream, ctx: &Ctx) -> io::Result<()> {
                 .replace("{{HEADER}}", &ctx.header)
                 .replace("{{PARTITIONS}}", &rows)
                 .replace("{{REGIONS}}", &regions)
+                .replace("{{FLASHHINT}}", &flash_hint(ctx.profile))
                 .replace("{{FLASHFORM}}", &flash_form);
             respond(&mut stream, 200, "text/html; charset=utf-8", page.as_bytes())?;
         }
@@ -308,6 +374,10 @@ fn scan_regions(profile: &Profile, log: &Log) -> io::Result<String> {
 /// flash - not this tool's business. No manifest gate on the browser flow.
 fn do_flash(ctx: &Ctx, query: &str, log: &Log) -> io::Result<()> {
     ops::check_kernel(ctx.profile, true)?;
+    if ctx.profile.uboot_target.is_some() {
+        let _ = query;
+        return do_flash_uboot_target(ctx, log);
+    }
     let (mtd, _) = ops::preflight(ctx.profile, false, true)?;
     let boot_len = ctx.profile.regions.iter().map(|r| r.start + r.len).max().unwrap_or(0) as usize;
     // The base is read LIVE from the device - the operator's backup step is for
@@ -396,5 +466,121 @@ fn stream_device(stream: &mut TcpStream, path: &str, start: u64, len: u64, name:
         done += n as u64;
     }
     stream.flush()?;
+    Ok(())
+}
+
+const ZTE_SLOT_MAGIC: [u8; 16] = [
+    0x99, 0x99, 0x99, 0x99, 0x44, 0x44, 0x44, 0x44,
+    0x55, 0x55, 0x55, 0x55, 0xaa, 0xaa, 0xaa, 0xaa,
+];
+const FIT_MAGIC: [u8; 4] = [0xd0, 0x0d, 0xfe, 0xed];
+
+fn validate_slot_image(img: &[u8], target: &UbootTarget) -> io::Result<()> {
+    if img.len() < 0x1e4 || img.len() > target.max_bytes as usize {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("U-Boot 镜像 {} 字节：应在 0x1e4..{} 之间", img.len(), target.max_bytes),
+        ));
+    }
+    if !img.starts_with(&ZTE_SLOT_MAGIC) || img[0x1e0..0x1e4] != FIT_MAGIC {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "U-Boot 镜像不是 ZTE slot FIT（需要 0x99999999 头 + FIT d00dfeed@0x1e0）",
+        ));
+    }
+    Ok(())
+}
+
+/// 按机型把 U-Boot 刷到指定位置（sg350h = 原厂 mt3 / kernel0 前 2 MiB）。
+/// 规则：先读取 BootImageNum，必须等于 required(0) 才允许写 U-Boot；
+/// 可在同一次提交里上传 mt7（others）镜像把 BootImageNum 复写为 0。
+fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
+    let target = ctx.profile.uboot_target.as_ref().unwrap();
+    let spec = ctx.profile.bootimagenum.as_ref();
+
+    let uimg = std::fs::read(stage_path(ctx, "uboot.bin"))
+        .map_err(|_| io::Error::new(io::ErrorKind::NotFound, "请先选择 U-Boot 镜像"))?;
+    validate_slot_image(&uimg, target)?;
+    log.push(&format!("U-Boot 镜像校验通过（{} 字节：ZTE slot 0x99999999 + FIT）", uimg.len()));
+
+    // 可选：先写 mt7（others）镜像复写 BootImageNum
+    if let (Some(spec), Ok(data)) = (spec, std::fs::read(stage_path(ctx, "mt7.bin"))) {
+        let v = parse_bootimage_num(&data, spec.offset).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} 镜像中未找到 BootImageNum=（偏移 0x{:x}）", spec.label, spec.offset),
+            )
+        })?;
+        if v != spec.required {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} 镜像 BootImageNum=0x{:08x}，不是要求的 0x{:08x}", spec.label, v, spec.required),
+            ));
+        }
+        let parts = mtd::discover()?;
+        let opart = parts
+            .iter()
+            .find(|p| p.name == spec.partition)
+            .cloned()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{}'", spec.partition)))?;
+        let omtd = Mtd::open(opart.clone())?;
+        let es = omtd.erase_size() as u64;
+        if data.len() as u64 == opart.size {
+            let mut full = vec![0xFFu8; opart.size as usize];
+            full[..data.len()].copy_from_slice(&data);
+            ops::write_region(&omtd, 0, opart.size, &full)?;
+            log.push(&format!("{}（{}）整分区 {} 字节已写入并读回校验", spec.label, spec.partition, opart.size));
+        } else if data.len() as u64 <= es {
+            let mut blk = vec![0xFFu8; es as usize];
+            blk[..data.len()].copy_from_slice(&data);
+            ops::write_region(&omtd, 0, es, &blk)?;
+            log.push(&format!(
+                "{}（{}）状态镜像 {} 字节已写入首个擦除块 0x{:x}（其余块不动）",
+                spec.label, spec.partition, data.len(), es
+            ));
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} 镜像 {} 字节：应为整分区 {} 字节，或 ≤ 一个擦除块 0x{:x}", spec.label, data.len(), opart.size, es),
+            ));
+        }
+    }
+
+    // 写 U-Boot 前必须读取 BootImageNum 并核对
+    if let Some(spec) = spec {
+        let live = bootimage_num_live(spec)?;
+        log.push(&format!(
+            "读取 {} BootImageNum = 0x{:08x}（要求 0x{:08x}）{}",
+            spec.label, live, spec.required, if live == spec.required { " ✓" } else { " ✗" }
+        ));
+        if live != spec.required {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("BootImageNum 不是 {}，拒绝写 U-Boot；请先上传 {} 镜像复写为 {}", spec.required, spec.label, spec.required),
+            ));
+        }
+    }
+
+    let parts = mtd::discover()?;
+    let tpart = parts
+        .iter()
+        .find(|p| p.name == target.partition)
+        .cloned()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{}' ({})", target.partition, target.label)))?;
+    if target.offset + target.max_bytes > tpart.size {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("写入范围 0x{:x}+0x{:x} 超出 {}({}) 分区大小 0x{:x}", target.offset, target.max_bytes, target.partition, target.label, tpart.size),
+        ));
+    }
+    let tmtd = Mtd::open(tpart.clone())?;
+    let mut buf = vec![0xFFu8; target.max_bytes as usize];
+    buf[..uimg.len()].copy_from_slice(&uimg);
+    ops::write_region(&tmtd, target.offset, target.max_bytes, &buf)?;
+    log.push(&format!(
+        "U-Boot 已写入 {}（{}）offset 0x{:x}，{} 字节（0xFF 补齐到 {}），逐块读回校验通过",
+        target.label, target.partition, target.offset, uimg.len(), human(target.max_bytes)
+    ));
+    log.push("刷写完成；重启后由新 U-Boot 接管。");
     Ok(())
 }

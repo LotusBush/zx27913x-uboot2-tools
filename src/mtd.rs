@@ -246,3 +246,27 @@ impl Mtd {
         Ok(buf)
     }
 }
+
+/// Read the first `len` bytes of a named partition via its block node.
+/// Uses a read-only open so a read-only partition can still be inspected.
+pub fn read_head_by_name(name: &str, len: usize) -> io::Result<(Vec<u8>, Partition)> {
+    let parts = discover()?;
+    let p = parts
+        .into_iter()
+        .find(|x| x.name == name)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{name}'")))?;
+    let path = find_block_node(p.index)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no block node for mtd{}", p.index)))?;
+    let f = File::open(&path)?;
+    let mut buf = vec![0u8; len];
+    let mut done = 0usize;
+    while done < len {
+        let n = f.read_at(&mut buf[done..], done as u64)?;
+        if n == 0 {
+            break;
+        }
+        done += n;
+    }
+    buf.truncate(done);
+    Ok((buf, p))
+}

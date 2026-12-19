@@ -44,11 +44,43 @@ pub struct Profile {
     /// vendor blobs/zboot pair/slots (stage2 + optional slot images);
     /// "locked" = boot region never written per vendor red line.
     pub flash_form: &'static str,
+    /// 按机型决定 U-Boot 写入位置（None = 旧 boot 分区 stage2 流程）
+    pub uboot_target: Option<UbootTarget>,
+    /// 写 U-Boot 前必须读取并核对的 BootImageNum 标记
+    pub bootimagenum: Option<BootImageNumSpec>,
     /// Ordered /proc/mtd signature (name,size) used for automatic model detection.
     pub mtd_signature: &'static [(&'static str, u64)],
     /// Vendor kernel release this profile was measured on. The family spans
     /// 4.1.25+ (ZX279131) to 4.19.136 (ZX279133), so writes demand a match.
     pub kernel_release: &'static str,
+}
+
+/// 按机型决定的 U-Boot 写入目标（原厂分区编号/名称）。
+/// 例：sg350h = 原厂 mtd3 kernel0 起始 2 MiB。
+#[derive(Clone, Copy)]
+pub struct UbootTarget {
+    /// 页面展示用的分区编号（如 "mt3"）
+    pub label: &'static str,
+    /// /proc/mtd 分区名（如 "kernel0"）
+    pub partition: &'static str,
+    /// 该分区内的起始偏移
+    pub offset: u64,
+    /// 允许写入的最大字节（含 0xFF 补齐）
+    pub max_bytes: u64,
+}
+
+/// BootImageNum 标记（原厂 others 分区开头的 ASCII 文本，例：
+/// "UpModeInfo=0x00000040,BootImageNum=0x00000000,DownloadState=..."）。
+#[derive(Clone, Copy)]
+pub struct BootImageNumSpec {
+    /// 页面展示用的分区编号（如 "mt7"）
+    pub label: &'static str,
+    /// /proc/mtd 分区名（如 "others"）
+    pub partition: &'static str,
+    /// "BootImageNum=" 所在分区内偏移
+    pub offset: u64,
+    /// 写 U-Boot 前必须满足的值（sg350h = 0 → A 槽 kernel0）
+    pub required: u32,
 }
 
 pub const SG350H: Profile = Profile {
@@ -79,7 +111,9 @@ pub const SG350H: Profile = Profile {
     stage2_banner: "U-Boot 2021.01",
     env_format: "vendor-header",
     dram_mib: 512,
-    flash_form: "standard",
+    flash_form: "uboot",
+    uboot_target: Some(UbootTarget { label: "mt3", partition: "kernel0", offset: 0, max_bytes: 0x200000 }),
+    bootimagenum: Some(BootImageNumSpec { label: "mt7", partition: "others", offset: 0x16, required: 0 }),
     mtd_signature: &[("whole", 0x10000000), ("boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp0", 0x200000), ("osgi0", 0x1e00000), ("plugin_data", 0x6300000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("GN25L95_datas", 0x100000)],
     kernel_release: "4.19.136",
 };
@@ -108,6 +142,8 @@ pub const G7615V1: Profile = Profile {
     env_format: "crc32-le",
     dram_mib: 0,
     flash_form: "zte3m",
+    uboot_target: None,
+    bootimagenum: None,
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x300000), ("others", 0x200000), ("parameter tags", 0x400000), ("wlan", 0x400000), ("usercfg", 0x800000), ("framework", 0x1000000), ("framework1", 0x1000000), ("dbus", 0x200000), ("kernel1", 0x3000000), ("kernel2", 0x3000000), ("plugin_data", 0x6800000), ("rootfs1", 0x2420000), ("rootfs2", 0x2ac0000)], // live sysinfo 2026-12-08
     kernel_release: "4.19.136", // live sysinfo 2026-12-08 (was 4.19.135)
 };
@@ -135,6 +171,8 @@ pub const SKD848: Profile = Profile {
     env_format: "crc32-le",
     dram_mib: 512,
     flash_form: "standard",
+    uboot_target: None,
+    bootimagenum: None,
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp", 0x200000), ("osgi", 0x1e00000), ("plugin_data", 0x6000000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("awifi", 0x400000)],
     kernel_release: "4.19.135",
 };
