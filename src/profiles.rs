@@ -118,6 +118,30 @@ pub const SG350H: Profile = Profile {
     kernel_release: "4.19.136",
 };
 
+/// 未适配机型的通用 profile：程序照常启动、备份/查看可用，刷 U-Boot 页面显示「未适配」。
+pub const GENERIC: Profile = Profile {
+    id: "generic",
+    family: "zx-sdk-generic",
+    title: "未适配机型（通用模式／仅备份）",
+    soc: "ZX27913x",
+    erase_bytes: 131072,
+    boot_partition: "boot",
+    regions: &[],
+    env_regions: &[],
+    slot_area: (0, 0),
+    slots: &[],
+    slot_max_bytes: 0,
+    protected_partitions: &[],
+    stage2_banner: "",
+    env_format: "vendor-header",
+    dram_mib: 0,
+    flash_form: "unadapted",
+    uboot_target: None,
+    bootimagenum: None,
+    mtd_signature: &[],
+    kernel_release: "",
+};
+
 /// SG350H 刷了 ZWRT 后的布局（ZWRT-mainline DTS：9 分区）。
 /// boot 仍是原厂 2 MiB；loader@0x200000 2 MiB = zwrt-uboot2；others 保留 BootImageNum。
 pub const SG350H_ZWRT: Profile = Profile {
@@ -209,7 +233,7 @@ pub const SKD848: Profile = Profile {
 };
 
 pub fn all() -> &'static [(&'static str, &'static Profile)] {
-    &[("sg350h", &SG350H), ("sg350h-zwrt", &SG350H_ZWRT), ("g7615v1", &G7615V1), ("skd848", &SKD848)]
+    &[("sg350h", &SG350H), ("sg350h-zwrt", &SG350H_ZWRT), ("g7615v1", &G7615V1), ("skd848", &SKD848), ("generic", &GENERIC)]
 }
 
 pub fn get(id: &str) -> Option<&'static Profile> {

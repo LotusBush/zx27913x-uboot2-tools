@@ -150,18 +150,36 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
     let sys = ubtools::detect::collect().ok();
+    let mut detect_err: Option<String> = None;
+    // 启动不设门控（通用 Linux 工具）：serve / 裸启动在自动识别失败时回落 generic，
+    // 照常打开网页（默认备份页可用），只把"机型未适配"的门禁放在刷 U-Boot 页面/动作上。
     let (profile, notes) = if !args.profile.is_empty() {
         (profiles::get(&args.profile)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unknown --profile"))?, Vec::new())
     } else {
-        let s = sys.as_ref()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "自动识别失败：读不到 /proc/mtd（请显式 --profile）"))?;
-        ubtools::detect::detect(s)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?
+        match sys.as_ref() {
+            None if cmd == "serve" => {
+                detect_err = Some("读不到 /proc/mtd，按通用模式启动（仅备份）".to_string());
+                (&profiles::GENERIC, Vec::new())
+            }
+            None => return Err(io::Error::new(io::ErrorKind::InvalidInput, "自动识别失败：读不到 /proc/mtd（请显式 --profile）")),
+            Some(s) => match ubtools::detect::detect(s) {
+                Ok(v) => v,
+                Err(e) if cmd == "serve" => {
+                    detect_err = Some(e);
+                    (&profiles::GENERIC, Vec::new())
+                }
+                Err(e) => return Err(io::Error::new(io::ErrorKind::InvalidInput, e)),
+            },
+        }
     };
-    let header = match &sys {
-        Some(s) => ubtools::detect::render_header(profile, s, &notes),
-        None => format!("机型 {}（--profile 手工指定，未自动识别）", profile.title),
+    let header = match (&sys, &detect_err) {
+        (Some(s), Some(e)) if profile.id == "generic" => format!(
+            "机型未识别（{}）｜ 闪存 {} 分区 ｜ 内核 {} ｜ 仅备份可用，刷 U-Boot 未适配",
+            e, s.partitions.len(), s.kernel
+        ),
+        (Some(s), _) => ubtools::detect::render_header(profile, s, &notes),
+        _ => format!("机型 {}（--profile 手工指定，未自动识别）", profile.title),
     };
     for n in &notes { println!("[W] {n}"); }
     match cmd.as_str() {

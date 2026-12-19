@@ -203,6 +203,9 @@ fn bootimage_status_text(spec: &BootImageNumSpec) -> String {
 }
 
 fn flash_hint(p: &Profile) -> String {
+    if p.flash_form == "unadapted" {
+        return "<p class=\"bad\" style=\"font-size:14px\">当前机型尚未适配：无法在此刷写 U-Boot。备份功能可正常使用（逐分区下载）；适配后按机型决定 U-Boot 写入位置。</p>".to_string();
+    }
     if let Some(t) = &p.uboot_target {
         let mut s = format!(
             "<p class=\"hint\">刷入只写 <b>{}</b>（{} 分区 offset 0x{:x}，{}）；写入前读取 BootImageNum 核对，逐擦除块擦写后读回校验。</p>",
@@ -221,6 +224,9 @@ fn flash_hint(p: &Profile) -> String {
 
 fn flash_form_html(ctx: &Ctx) -> String {
     let p = ctx.profile;
+    if p.flash_form == "unadapted" {
+        return "<p class=\"bad\" style=\"font-size:14px\">机型未适配，无法刷写 U-Boot；备份可以使用。</p>".to_string();
+    }
     if let Some(t) = &p.uboot_target {
         if let Some(b) = &p.bootimagenum {
             return format!(
@@ -294,7 +300,7 @@ fn handle(mut stream: TcpStream, ctx: &Ctx) -> io::Result<()> {
                 .replace("{{PROFILE}}", ctx.profile.id)
                 .replace("{{TITLE}}", ctx.profile.title)
                 .replace("{{SOC}}", ctx.profile.soc)
-                .replace("{{BOOT}}", ctx.profile.boot_partition)
+                .replace("{{BOOT}}", if ctx.profile.flash_form == "unadapted" { "未适配" } else { ctx.profile.boot_partition })
                 .replace("{{KERNEL}}", ctx.profile.kernel_release)
                 .replace("{{HEADER}}", &ctx.header)
                 .replace("{{PARTITIONS}}", &rows)
@@ -395,6 +401,9 @@ fn scan_regions(profile: &Profile, log: &Log) -> io::Result<String> {
 /// other partition belongs to the third-party u-boot world after a successful
 /// flash - not this tool's business. No manifest gate on the browser flow.
 fn do_flash(ctx: &Ctx, query: &str, log: &Log) -> io::Result<()> {
+    if ctx.profile.flash_form == "unadapted" {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "当前机型未适配，无法刷写 U-Boot（备份可用）"));
+    }
     ops::check_kernel(ctx.profile, true)?;
     if ctx.profile.uboot_target.is_some() {
         let _ = query;
