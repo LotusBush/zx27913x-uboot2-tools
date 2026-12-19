@@ -59,7 +59,7 @@ footer{text-align:center;font-size:12px;color:#7a8696;padding:8px 0 24px}
 
 <div id="s1" class="step card on">
   <h2>第一步 · 备份 <span class="pill">刷写前必须完成</span></h2>
-  <p class="hint">把每个分区下载到本地保存（建议全部）。刷写只动 <b>{{BOOT}}</b> 的 stage2 与槽位，但完整备份是回滚的唯一保险。</p>
+  <p class="hint">把每个分区下载到本地保存（建议全部）；完整备份是回滚的唯一保险。</p>
   <div class="tabs" style="margin:10px 0">
     <button id="pt" class="on" onclick="tab('p')">分区</button>
     <button id="rt" onclick="tab('r')">区域（boot 内偏移）</button>
@@ -76,7 +76,7 @@ footer{text-align:center;font-size:12px;color:#7a8696;padding:8px 0 24px}
 </div>
 
 <div id="s2" class="step card">
-  <h2>第二步 · 刷入第三方 U-Boot <span class="pill">只动 {{BOOT}} 的 stage2 / 槽位</span></h2>
+  <h2>第二步 · 刷入第三方 U-Boot <span class="pill">按机型写入指定分区</span></h2>
   {{FLASHHINT}}
   {{FLASHFORM}}
   <label>确认词（必须输入 FLASH）</label><input type="text" id="cf" placeholder="FLASH">
@@ -107,7 +107,7 @@ footer{text-align:center;font-size:12px;color:#7a8696;padding:8px 0 24px}
 <div id="mask">
   <div id="dlg">
     <h2>确认已完成备份？</h2>
-    <p>刷写会擦除并重写 <b>{{BOOT}}</b> 的 stage2 与槽位。<br>请确认第一步的分区文件（尤其 <b>{{BOOT}}</b>）已下载并保存到本地。</p>
+    <p>请确认第一步的分区文件已下载并保存到本地。</p>
     <p style="text-align:right;margin:0">
       <button class="gray" onclick="closeDlg()">还没有</button>
       <button class="act" onclick="confirmNext()">已备份，继续</button>
