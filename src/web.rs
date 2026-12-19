@@ -513,6 +513,19 @@ fn validate_slot_image(img: &[u8], target: &UbootTarget) -> io::Result<()> {
     Ok(())
 }
 
+fn open_mtd_rw(p: &mtd::Partition, label: &str) -> io::Result<Mtd> {
+    Mtd::open(p.clone()).map_err(|e| {
+        if matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem) {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{label}（{}，mtd{}）是只读分区（DTS read-only，flags 无 MTD_WRITEABLE），Linux 下无法写入；请用 U-Boot Web recovery 更新，或使用可写该分区的固件布局。", p.name, p.index),
+            )
+        } else {
+            e
+        }
+    })
+}
+
 /// 按机型把 U-Boot 刷到指定位置（sg350h = 原厂 mt3 / kernel0 前 2 MiB）。
 /// 规则：先读取 BootImageNum，必须等于 required(0) 才允许写 U-Boot；
 /// 可在同一次提交里上传 mt7（others）镜像把 BootImageNum 复写为 0。
@@ -545,7 +558,7 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
             .find(|p| p.name == spec.partition)
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{}'", spec.partition)))?;
-        let omtd = Mtd::open(opart.clone())?;
+        let omtd = open_mtd_rw(&opart, &spec.label)?;
         let es = omtd.erase_size() as u64;
         if data.len() as u64 == opart.size {
             let mut full = vec![0xFFu8; opart.size as usize];
@@ -583,7 +596,7 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
                 .find(|p| p.name == spec.partition)
                 .cloned()
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{}'", spec.partition)))?;
-            let omtd = Mtd::open(opart.clone())?;
+            let omtd = open_mtd_rw(&opart, &spec.label)?;
             let es = omtd.erase_size();
             let mut block = omtd.read(0, es)?;
             if block.len() < es {
@@ -612,7 +625,7 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
             format!("写入范围 0x{:x}+0x{:x} 超出 {}({}) 分区大小 0x{:x}", target.offset, target.max_bytes, target.partition, target.label, tpart.size),
         ));
     }
-    let tmtd = Mtd::open(tpart.clone())?;
+    let tmtd = open_mtd_rw(&tpart, target.label)?;
     let mut buf = vec![0xFFu8; target.max_bytes as usize];
     buf[..uimg.len()].copy_from_slice(&uimg);
     ops::write_region(&tmtd, target.offset, target.max_bytes, &buf)?;

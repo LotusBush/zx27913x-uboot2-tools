@@ -118,6 +118,37 @@ pub const SG350H: Profile = Profile {
     kernel_release: "4.19.136",
 };
 
+/// SG350H 刷了 ZWRT 后的布局（ZWRT-mainline DTS：9 分区）。
+/// boot 仍是原厂 2 MiB；loader@0x200000 2 MiB = zwrt-uboot2；others 保留 BootImageNum。
+pub const SG350H_ZWRT: Profile = Profile {
+    id: "sg350h-zwrt",
+    family: "zx-sdk-thirdparty",
+    title: "ZTE ZXHN SG350H (ZX279133, ZWRT 布局)",
+    soc: "ZX279133",
+    erase_bytes: 131072,
+    boot_partition: "boot",
+    regions: &[
+        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false, factory_sha256: &["2ddcc300c1116a019e66a3cff88c836002dd6c26ed37f11cd2b26607c3656b39"] },
+        Region { name: "stage2", start: 0x020000, len: 0xB0000, write: true, factory_sha256: &["2d172097b30ff55fa3ba3068381c7f0fcfb08459aa4743525a6c9469ea1864e5"] },
+        Region { name: "slot_area", start: 0x0E0000, len: 0xA0000, write: true, factory_sha256: &["152e56baeaace51ee143f9a1b95d3b9d546cb873c259fecdbbb23ffb9d0dd22a"] },
+        Region { name: "env", start: 0x180000, len: 0x80000, write: true, factory_sha256: &["03d077dc5dfc3d91bf10eccb2dc4d07c2674d12b42d3268d443166b551dde759"] },
+    ],
+    env_regions: &[(0x180000, 0x20000)],
+    slot_area: (0x0E0000, 0xA0000),
+    slots: &[(0x0E0000, 0x40000), (0x120000, 0x40000)],
+    slot_max_bytes: 0x40000,
+    protected_partitions: &["parameter tags", "GN25L95_datas"],
+    stage2_banner: "U-Boot 2021.01",
+    env_format: "vendor-header",
+    dram_mib: 512,
+    flash_form: "uboot",
+    uboot_target: Some(UbootTarget { label: "mt3", partition: "loader", offset: 0, max_bytes: 0x200000 }),
+    bootimagenum: Some(BootImageNumSpec { label: "mt7", partition: "others", offset: 0x16, required: 0 }),
+    // 实机 /proc/mtd 顺序（ZWRT DTS fixed-partitions）：mtd0..mtd8
+    mtd_signature: &[("boot", 0x200000), ("loader", 0x200000), ("ubiconcat0", 0x1e00000), ("kernel1", 0x2000000), ("others", 0x600000), ("parameter tags", 0x400000), ("ubiconcat1", 0xb300000), ("GN25L95_datas", 0x100000), ("ubi", 0xd100000)],
+    kernel_release: "7.3.7",
+};
+
 pub const G7615V1: Profile = Profile {
     id: "g7615v1",
     family: "zte-proprietary",
@@ -178,7 +209,7 @@ pub const SKD848: Profile = Profile {
 };
 
 pub fn all() -> &'static [(&'static str, &'static Profile)] {
-    &[("sg350h", &SG350H), ("g7615v1", &G7615V1), ("skd848", &SKD848)]
+    &[("sg350h", &SG350H), ("sg350h-zwrt", &SG350H_ZWRT), ("g7615v1", &G7615V1), ("skd848", &SKD848)]
 }
 
 pub fn get(id: &str) -> Option<&'static Profile> {

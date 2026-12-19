@@ -5,7 +5,7 @@
 use std::fs;
 use std::io::{self, Read};
 
-use crate::mtd::{self, Mtd};
+use crate::mtd::{self};
 use crate::profiles::{self, Profile};
 
 #[derive(Debug)]
@@ -114,10 +114,7 @@ fn signature_matches(p: &Profile, info: &SysInfo) -> bool {
 
 fn stage1_fingerprint(p: &Profile) -> Option<String> {
     let region = p.regions.iter().find(|r| r.name == "stage1")?;
-    let part = mtd::discover().ok()?;
-    let part = part.iter().find(|x| x.name == p.boot_partition).cloned()?;
-    let mtd = Mtd::open(part).ok()?;
-    let buf = mtd.read(region.start, region.len as usize).ok()?;
+    let buf = mtd::read_by_name(p.boot_partition, region.start, region.len as usize).ok()?;
     if buf.len() == region.len as usize {
         Some(crate::digest::sha256_hex(&buf))
     } else {

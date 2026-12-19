@@ -270,3 +270,27 @@ pub fn read_head_by_name(name: &str, len: usize) -> io::Result<(Vec<u8>, Partiti
     buf.truncate(done);
     Ok((buf, p))
 }
+
+/// Read `len` bytes at `offset` inside a named partition using only a
+/// read-only block fd (works when DTS marks the partition read-only).
+pub fn read_by_name(name: &str, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+    let parts = discover()?;
+    let p = parts
+        .into_iter()
+        .find(|x| x.name == name)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{name}'")))?;
+    let path = find_block_node(p.index)
+        .unwrap_or_else(|| format!("/dev/mtd{}", p.index));
+    let f = File::open(&path)?;
+    let mut buf = vec![0u8; len];
+    let mut done = 0usize;
+    while done < len {
+        let n = f.read_at(&mut buf[done..], offset + done as u64)?;
+        if n == 0 {
+            break;
+        }
+        done += n;
+    }
+    buf.truncate(done);
+    Ok(buf)
+}
