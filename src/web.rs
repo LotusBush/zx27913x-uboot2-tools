@@ -145,8 +145,27 @@ fn stage_path(ctx: &Ctx, name: &str) -> String {
     format!("{}/{}", ctx.staging, sanitize(name))
 }
 
+/// 按物理地址+大小找分区（跨固件布局：不看分区名/序号；原厂 mt3 叫 kernel0，
+/// 自编 ZWRT 叫 loader，ZWRT 官方叫 ubiconcat0，物理都是 0x200000）。
+fn find_phys_part(phys: u64, min_size: u64) -> io::Result<mtd::Partition> {
+    let parts = mtd::discover()?;
+    parts
+        .into_iter()
+        .find(|p| p.offset == Some(phys) && p.size >= min_size)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("找不到物理地址 0x{phys:x} 起、大小≥0x{min_size:x} 的分区")))
+}
+
+fn find_phys_part_exact(phys: u64, size: u64) -> io::Result<mtd::Partition> {
+    let parts = mtd::discover()?;
+    parts
+        .into_iter()
+        .find(|p| p.offset == Some(phys) && p.size == size)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("找不到物理地址 0x{phys:x}、大小 0x{size:x} 的分区")))
+}
+
 fn bootimage_num_live(spec: &BootImageNumSpec) -> io::Result<u32> {
-    let (head, _) = mtd::read_head_by_name(spec.partition, 512)?;
+    let part = find_phys_part_exact(spec.phys, spec.size)?;
+    let (head, _) = mtd::read_head_by_name(&part.name, 512)?;
     parse_bootimage_num(&head, spec.offset).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -208,13 +227,13 @@ fn flash_hint(p: &Profile) -> String {
     }
     if let Some(t) = &p.uboot_target {
         let mut s = format!(
-            "<p class=\"hint\">刷入只写 <b>{}</b>（{} 分区 offset 0x{:x}，{}）；写入前读取 BootImageNum 核对，逐擦除块擦写后读回校验。</p>",
-            t.label, t.partition, t.offset, human(t.max_bytes)
+            "<p class=\"hint\">刷入只写 <b>{}</b>（物理地址 0x{:x} 起 {}，按地址+大小定位，不依赖分区名/序号）；写入前读取 BootImageNum 核对，逐擦除块擦写后读回校验。</p>",
+            t.label, t.phys, human(t.max_bytes)
         );
         if let Some(b) = &p.bootimagenum {
             s.push_str(&format!(
-                "<p class=\"hint\">{}（{} 分区）未加密（文本状态头）：写入 U-Boot 前自动读取 BootImageNum，若不为 {} 则原地改写为 {}（只改该文本值，保留 {} 其他内容），无需上传 mt7 镜像。</p>",
-                b.label, b.partition, b.required, b.required, b.partition
+                "<p class=\"hint\">{}（物理地址 0x{:x} 起 {}）未加密（文本状态头）：写入 U-Boot 前自动读取 BootImageNum，若不为 {} 则原地改写为 {}（只改该文本值，保留 others 其他内容），无需上传 mt7 镜像。</p>",
+                b.label, b.phys, human(b.size), b.required, b.required
             ));
         }
         return s;
@@ -230,13 +249,13 @@ fn flash_form_html(ctx: &Ctx) -> String {
     if let Some(t) = &p.uboot_target {
         if let Some(b) = &p.bootimagenum {
             return format!(
-                "<div class=\"row\"><div><label>U-Boot 镜像 — 写入 {}（{}）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"><p class=\"hint\">{}；写入前 BootImageNum 非 {} 会自动原地改为 {}。镜像须为 ZTE slot（0x99999999 头 + FIT d00dfeed@0x1e0，≤ {}）。</p></div></div>",
-                t.label, t.partition, bootimage_status_text(b), b.required, b.required, human(t.max_bytes)
+                "<div class=\"row\"><div><label>U-Boot 镜像 — 写入 {}（物理 0x{:x}，{}）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"><p class=\"hint\">{}；写入前 BootImageNum 非 {} 会自动原地改为 {}。镜像须为 ZTE slot（0x99999999 头 + FIT d00dfeed@0x1e0，≤ {}）。</p></div></div>",
+                t.label, t.phys, human(t.max_bytes), bootimage_status_text(b), b.required, b.required, human(t.max_bytes)
             );
         }
         return format!(
-            "<div class=\"row\"><div><label>U-Boot 镜像 — 写入 {}（{}）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"><p class=\"hint\">写入 offset 0x{:x}，最多 {}。</p></div></div>",
-            t.label, t.partition, t.offset, human(t.max_bytes)
+            "<div class=\"row\"><div><label>U-Boot 镜像 — 写入 {}（物理 0x{:x}）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"><p class=\"hint\">分区内 offset 0x{:x}，最多 {}。</p></div></div>",
+            t.label, t.phys, t.offset, human(t.max_bytes)
         );
     }
     let s2 = p.regions.iter().find(|r| r.name == "stage2");
@@ -301,7 +320,7 @@ fn handle(mut stream: TcpStream, ctx: &Ctx) -> io::Result<()> {
                 .replace("{{TITLE}}", ctx.profile.title)
                 .replace("{{SOC}}", ctx.profile.soc)
                 .replace("{{BOOT}}", if ctx.profile.flash_form == "unadapted" { "未适配" } else { ctx.profile.boot_partition })
-                .replace("{{KERNEL}}", ctx.profile.kernel_release)
+                .replace("{{KERNEL}}", if ctx.profile.kernel_release.is_empty() { "原厂 4.19 / ZWRT 7.3（实测见顶栏）" } else { ctx.profile.kernel_release })
                 .replace("{{HEADER}}", &ctx.header)
                 .replace("{{PARTITIONS}}", &rows)
                 .replace("{{REGIONS}}", &regions)
@@ -561,12 +580,7 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
                 format!("{} 镜像 BootImageNum=0x{:08x}，不是要求的 0x{:08x}", spec.label, v, spec.required),
             ));
         }
-        let parts = mtd::discover()?;
-        let opart = parts
-            .iter()
-            .find(|p| p.name == spec.partition)
-            .cloned()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{}'", spec.partition)))?;
+        let opart = find_phys_part_exact(spec.phys, spec.size)?;
         let omtd = open_mtd_rw(&opart, &spec.label)?;
         let es = omtd.erase_size() as u64;
         if data.len() as u64 == opart.size {
@@ -599,12 +613,7 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
             spec.label, live, spec.required, if live == spec.required { " ✓" } else { " ✗ → 原地改为 0" }
         ));
         if live != spec.required {
-            let parts = mtd::discover()?;
-            let opart = parts
-                .iter()
-                .find(|p| p.name == spec.partition)
-                .cloned()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{}'", spec.partition)))?;
+            let opart = find_phys_part_exact(spec.phys, spec.size)?;
             let omtd = open_mtd_rw(&opart, &spec.label)?;
             let es = omtd.erase_size();
             let mut block = omtd.read(0, es)?;
@@ -622,16 +631,12 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
         }
     }
 
-    let parts = mtd::discover()?;
-    let tpart = parts
-        .iter()
-        .find(|p| p.name == target.partition)
-        .cloned()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{}' ({})", target.partition, target.label)))?;
+    // 按物理地址定位写入分区（原厂= kernel0 / 自编= loader / ZWRT官方= ubiconcat0）
+    let tpart = find_phys_part(target.phys, target.offset + target.max_bytes)?;
     if target.offset + target.max_bytes > tpart.size {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("写入范围 0x{:x}+0x{:x} 超出 {}({}) 分区大小 0x{:x}", target.offset, target.max_bytes, target.partition, target.label, tpart.size),
+            format!("写入范围 0x{:x}+0x{:x} 超出 {}({}，物理 0x{:x}) 分区大小 0x{:x}", target.offset, target.max_bytes, tpart.name, target.label, target.phys, tpart.size),
         ));
     }
     let tmtd = open_mtd_rw(&tpart, target.label)?;

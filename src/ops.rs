@@ -109,6 +109,9 @@ pub fn check_kernel(profile: &Profile, enforce: bool) -> io::Result<()> {
     let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
     let release = release.trim().to_string();
     let want = profile.kernel_release.trim_end_matches('+').to_string();
+    if want.is_empty() {
+        return Ok(());
+    }
     let prefix: String = want.split('.').take(2).collect::<Vec<_>>().join(".");
     if release.starts_with(&prefix) {
         return Ok(());

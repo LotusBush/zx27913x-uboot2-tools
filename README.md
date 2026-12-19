@@ -45,19 +45,26 @@ Profile 里用 `uboot_target` / `bootimagenum` 定义每台机器：
 页面顶部显示当前 `BootImageNum` 实测值；模型不同、`flash_form` 不同，第二步显示的上传项与写入目标自动不同（其他机型配自己的 `partition/offset/label` 即可）。
 （兼容保留：若服务端收到手工 staged 的 `mt7.bin` 仍会先按整分区/状态头校验写入。）
 
-## ZWRT 布局（sg350h-zwrt）
+## 机型识别：按保留分区的物理地址+大小（sg350h 统一一个 profile）
 
-SG350H 刷了 ZWRT（自编译，内核 7.3.7）后 /proc/mtd 是 9 个分区：
-`boot 2M / loader 2M @0x200000 / ubiconcat0 30M / kernel1 32M / others 6M @0x4200000 /
-parameter tags 4M / ubiconcat1 179M / GN25L95_datas 1M / ubi 209M`。
-工具用「分区签名 + 内核 release」自动识别为 `sg350h-zwrt`，按**分区名**定位目标（不依赖当前 mtd 索引号）：
-- U-Boot → `loader` 前 2 MiB（即用户口径的 mt3）
-- BootImageNum → `others` 偏移 0x16（用户口径的 mt7）
+不再用「分区数量 / 全表顺序 / 分区名」认机型。SG350H 只看三个固件布局共有的**保留分区
+物理地址+大小**（`/sys/class/mtd/mtdN/offset` + `size`）：
 
-注意：ZWRT 的 DTS 把 `loader`/`others` 标为只读（`/sys/class/mtd/mtdN/flags = 0x0`），
-Linux 下写打开直接 `Permission denied`。因此该布局下工具能识别 / 备份 / 读取 BootImageNum，
-但写 U-Boot 会返回明确的「只读分区」错误；要在此布局下写 U-Boot，需改 ZWRT DTS 去掉只读标志
-重新编译，或改用 U-Boot Web recovery 刷写。
+| 保留分区 | 物理地址 | 大小 |
+|---|---|---|
+| boot | 0x00000000 | 2 MiB |
+| kernel1 | 0x02200000 | 32 MiB |
+| others（mt7，`BootImageNum=` 文本特征） | 0x04200000 | 6 MiB |
+| parameter tags | 0x04800000 | 4 MiB |
+| GN25L95_datas | 0x0ff00000 | 1 MiB |
+
+五项地址+大小全对、且 `others` 开头确有 ASCII `BootImageNum=` 即判定为 `sg350h`。
+这样**原厂 15 分区、ZWRT 官方 7 分区、自编译 ZWRT 9 分区**都命中同一 profile，不分别写死签名。
+
+写入目标也按物理地址定位（不看分区名/序号）：U-Boot 写物理 **0x200000** 起 2 MiB
+（原厂分区叫 kernel0，自编 ZWRT 叫 loader，ZWRT 官方叫 ubiconcat0）；BootImageNum 在
+物理 0x4200000 的 others（mt7）偏移 0x16。权限仍由内核准：只读分区（flags 无 MTD_WRITEABLE）
+直接返回明确的「只读分区」错误。
 
 ## 其他机型 / 旧流程
 

@@ -204,15 +204,21 @@ fn main() -> io::Result<()> {
             println!("protected: {}", profile.protected_partitions.join(", "));
             if let Some(s) = &sys {
                 println!("实测分区表:");
-                for (n, sz, es) in &s.partitions {
-                    println!("  {n:<16} size 0x{sz:08x} erase 0x{es:x}");
+                for (n, off, sz, es) in &s.partitions {
+                    println!("  {n:<16} offset 0x{off:08x} size 0x{sz:08x} erase 0x{es:x}");
                 }
-                let recorded = !profile.mtd_signature.is_empty();
-                let same = recorded && profile.mtd_signature.len() == s.partitions.len()
-                    && profile.mtd_signature.iter().zip(s.partitions.iter())
-                        .all(|((n, sz), (pn, ps, _))| n == pn && sz == ps);
-                println!("{}", if same { format!("签名库已收录 {} 分区 ✓", s.partitions.len()) }
-                           else { "签名库未收录本机分区表（识别依赖 stage1 指纹）".to_string() });
+                if !profile.phys_features.is_empty() {
+                    let hits = profile.phys_features.iter()
+                        .filter(|(off, sz)| s.partitions.iter().any(|(_pn, po, ps, _)| po == off && ps == sz))
+                        .count();
+                    println!("保留分区 地址+大小 特征命中 {}/{}（boot@0 kernel1@0x2200000 others@0x4200000 parameter tags@0x4800000 GN25L95@0xff00000）{}",
+                        hits, profile.phys_features.len(), if hits == profile.phys_features.len() { "✓" } else { "" });
+                } else if !profile.mtd_signature.is_empty() {
+                    let hits = profile.mtd_signature.iter()
+                        .filter(|(n, sz)| s.partitions.iter().any(|(pn, _, ps, _)| pn == n && ps == sz))
+                        .count();
+                    println!("签名分区命中 {}/{}", hits, profile.mtd_signature.len());
+                }
             }
         }
         "probe" => {

@@ -48,8 +48,11 @@ pub struct Profile {
     pub uboot_target: Option<UbootTarget>,
     /// 写 U-Boot 前必须读取并核对的 BootImageNum 标记
     pub bootimagenum: Option<BootImageNumSpec>,
-    /// Ordered /proc/mtd signature (name,size) used for automatic model detection.
+    /// 旧式 /proc/mtd 签名（name,size，全部命中即可，用于无物理地址特征的老 profile）。
     pub mtd_signature: &'static [(&'static str, u64)],
+    /// 物理地址特征 (offset,size)：保留分区的地址+大小，全部命中即认机型
+    /// （不看分区数量、名字、/proc/mtd 顺序；原厂与 ZWRT 官方布局共用同一组）。
+    pub phys_features: &'static [(u64, u64)],
     /// Vendor kernel release this profile was measured on. The family spans
     /// 4.1.25+ (ZX279131) to 4.19.136 (ZX279133), so writes demand a match.
     pub kernel_release: &'static str,
@@ -61,12 +64,14 @@ pub struct Profile {
 pub struct UbootTarget {
     /// 页面展示用的分区编号（如 "mt3"）
     pub label: &'static str,
-    /// /proc/mtd 分区名（如 "kernel0"）
+    /// 展示用分区名（各固件布局可能不同：原厂 kernel0 / 自编 loader / 官方 ubiconcat0）
     pub partition: &'static str,
     /// 该分区内的起始偏移
     pub offset: u64,
     /// 允许写入的最大字节（含 0xFF 补齐）
     pub max_bytes: u64,
+    /// 物理起始地址（跨固件布局定位用：找 offset==phys 且覆盖 max_bytes 的分区，不看名字/序号）
+    pub phys: u64,
 }
 
 /// BootImageNum 标记（原厂 others 分区开头的 ASCII 文本，例：
@@ -75,12 +80,15 @@ pub struct UbootTarget {
 pub struct BootImageNumSpec {
     /// 页面展示用的分区编号（如 "mt7"）
     pub label: &'static str,
-    /// /proc/mtd 分区名（如 "others"）
+    /// 展示用分区名（通常 "others"）
     pub partition: &'static str,
     /// "BootImageNum=" 所在分区内偏移
     pub offset: u64,
     /// 写 U-Boot 前必须满足的值（sg350h = 0 → A 槽 kernel0）
     pub required: u32,
+    /// 物理起始地址 / 分区大小（按地址+大小定位 others，不看名字/序号）
+    pub phys: u64,
+    pub size: u64,
 }
 
 pub const SG350H: Profile = Profile {
@@ -112,10 +120,17 @@ pub const SG350H: Profile = Profile {
     env_format: "vendor-header",
     dram_mib: 512,
     flash_form: "uboot",
-    uboot_target: Some(UbootTarget { label: "mt3", partition: "kernel0", offset: 0, max_bytes: 0x200000 }),
-    bootimagenum: Some(BootImageNumSpec { label: "mt7", partition: "others", offset: 0x16, required: 0 }),
-    mtd_signature: &[("whole", 0x10000000), ("boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp0", 0x200000), ("osgi0", 0x1e00000), ("plugin_data", 0x6300000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("GN25L95_datas", 0x100000)],
-    kernel_release: "4.19.136",
+    uboot_target: Some(UbootTarget { label: "mt3", partition: "kernel0", offset: 0, max_bytes: 0x200000, phys: 0x200000 }),
+    bootimagenum: Some(BootImageNumSpec { label: "mt7", partition: "others", offset: 0x16, required: 0, phys: 0x4200000, size: 0x600000 }),
+    // 旧式名字签名（仅兼容展示）
+    mtd_signature: &[("boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("kernel1", 0x2000000), ("others", 0x600000), ("GN25L95_datas", 0x100000)],
+    // 保留分区 地址+大小 特征：原厂 15 分区 / ZWRT 官方 7 分区 / 自编 9 分区 都一致。
+    // boot@0 2M；kernel1@0x2200000 32M；others(mt7, BootImageNum)@0x4200000 6M；
+    // parameter tags@0x4800000 4M；GN25L95_datas@0xff00000 1M。
+    phys_features: &[(0x0, 0x200000), (0x2200000, 0x2000000), (0x4200000, 0x600000), (0x4800000, 0x400000), (0xff00000, 0x100000)],
+    // 同一组保留分区跨固件版本：原厂 4.19.136 / ZWRT 官方 7.3.x / 自编 7.3.7 都认，
+    // 不锁定单个内核 release（内核实测值仍显示在顶栏）。
+    kernel_release: "",
 };
 
 /// 未适配机型的通用 profile：程序照常启动、备份/查看可用，刷 U-Boot 页面显示「未适配」。
@@ -139,38 +154,8 @@ pub const GENERIC: Profile = Profile {
     uboot_target: None,
     bootimagenum: None,
     mtd_signature: &[],
+    phys_features: &[],
     kernel_release: "",
-};
-
-/// SG350H 刷了 ZWRT 后的布局（ZWRT-mainline DTS：9 分区）。
-/// boot 仍是原厂 2 MiB；loader@0x200000 2 MiB = zwrt-uboot2；others 保留 BootImageNum。
-pub const SG350H_ZWRT: Profile = Profile {
-    id: "sg350h-zwrt",
-    family: "zx-sdk-thirdparty",
-    title: "ZTE ZXHN SG350H (ZX279133, ZWRT 布局)",
-    soc: "ZX279133",
-    erase_bytes: 131072,
-    boot_partition: "boot",
-    regions: &[
-        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false, factory_sha256: &["2ddcc300c1116a019e66a3cff88c836002dd6c26ed37f11cd2b26607c3656b39"] },
-        Region { name: "stage2", start: 0x020000, len: 0xB0000, write: true, factory_sha256: &["2d172097b30ff55fa3ba3068381c7f0fcfb08459aa4743525a6c9469ea1864e5"] },
-        Region { name: "slot_area", start: 0x0E0000, len: 0xA0000, write: true, factory_sha256: &["152e56baeaace51ee143f9a1b95d3b9d546cb873c259fecdbbb23ffb9d0dd22a"] },
-        Region { name: "env", start: 0x180000, len: 0x80000, write: true, factory_sha256: &["03d077dc5dfc3d91bf10eccb2dc4d07c2674d12b42d3268d443166b551dde759"] },
-    ],
-    env_regions: &[(0x180000, 0x20000)],
-    slot_area: (0x0E0000, 0xA0000),
-    slots: &[(0x0E0000, 0x40000), (0x120000, 0x40000)],
-    slot_max_bytes: 0x40000,
-    protected_partitions: &["parameter tags", "GN25L95_datas"],
-    stage2_banner: "U-Boot 2021.01",
-    env_format: "vendor-header",
-    dram_mib: 512,
-    flash_form: "uboot",
-    uboot_target: Some(UbootTarget { label: "mt3", partition: "loader", offset: 0, max_bytes: 0x200000 }),
-    bootimagenum: Some(BootImageNumSpec { label: "mt7", partition: "others", offset: 0x16, required: 0 }),
-    // 实机 /proc/mtd 顺序（ZWRT DTS fixed-partitions）：mtd0..mtd8
-    mtd_signature: &[("boot", 0x200000), ("loader", 0x200000), ("ubiconcat0", 0x1e00000), ("kernel1", 0x2000000), ("others", 0x600000), ("parameter tags", 0x400000), ("ubiconcat1", 0xb300000), ("GN25L95_datas", 0x100000), ("ubi", 0xd100000)],
-    kernel_release: "7.3.7",
 };
 
 pub const G7615V1: Profile = Profile {
@@ -199,6 +184,7 @@ pub const G7615V1: Profile = Profile {
     flash_form: "zte3m",
     uboot_target: None,
     bootimagenum: None,
+    phys_features: &[],
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x300000), ("others", 0x200000), ("parameter tags", 0x400000), ("wlan", 0x400000), ("usercfg", 0x800000), ("framework", 0x1000000), ("framework1", 0x1000000), ("dbus", 0x200000), ("kernel1", 0x3000000), ("kernel2", 0x3000000), ("plugin_data", 0x6800000), ("rootfs1", 0x2420000), ("rootfs2", 0x2ac0000)], // live sysinfo 2026-12-08
     kernel_release: "4.19.136", // live sysinfo 2026-12-08 (was 4.19.135)
 };
@@ -228,12 +214,13 @@ pub const SKD848: Profile = Profile {
     flash_form: "standard",
     uboot_target: None,
     bootimagenum: None,
+    phys_features: &[],
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp", 0x200000), ("osgi", 0x1e00000), ("plugin_data", 0x6000000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("awifi", 0x400000)],
     kernel_release: "4.19.135",
 };
 
 pub fn all() -> &'static [(&'static str, &'static Profile)] {
-    &[("sg350h", &SG350H), ("sg350h-zwrt", &SG350H_ZWRT), ("g7615v1", &G7615V1), ("skd848", &SKD848), ("generic", &GENERIC)]
+    &[("sg350h", &SG350H), ("g7615v1", &G7615V1), ("skd848", &SKD848), ("generic", &GENERIC)]
 }
 
 pub fn get(id: &str) -> Option<&'static Profile> {
