@@ -45,6 +45,20 @@ Profile 里用 `uboot_target` / `bootimagenum` 定义每台机器：
 页面顶部显示当前 `BootImageNum` 实测值；模型不同、`flash_form` 不同，第二步显示的上传项与写入目标自动不同（其他机型配自己的 `partition/offset/label` 即可）。
 （兼容保留：若服务端收到手工 staged 的 `mt7.bin` 仍会先按整分区/状态头校验写入。）
 
+## ZWRT 布局（sg350h-zwrt）
+
+SG350H 刷了 ZWRT（自编译，内核 7.3.7）后 /proc/mtd 是 9 个分区：
+`boot 2M / loader 2M @0x200000 / ubiconcat0 30M / kernel1 32M / others 6M @0x4200000 /
+parameter tags 4M / ubiconcat1 179M / GN25L95_datas 1M / ubi 209M`。
+工具用「分区签名 + 内核 release」自动识别为 `sg350h-zwrt`，按**分区名**定位目标（不依赖当前 mtd 索引号）：
+- U-Boot → `loader` 前 2 MiB（即用户口径的 mt3）
+- BootImageNum → `others` 偏移 0x16（用户口径的 mt7）
+
+注意：ZWRT 的 DTS 把 `loader`/`others` 标为只读（`/sys/class/mtd/mtdN/flags = 0x0`），
+Linux 下写打开直接 `Permission denied`。因此该布局下工具能识别 / 备份 / 读取 BootImageNum，
+但写 U-Boot 会返回明确的「只读分区」错误；要在此布局下写 U-Boot，需改 ZWRT DTS 去掉只读标志
+重新编译，或改用 U-Boot Web recovery 刷写。
+
 ## 其他机型 / 旧流程
 
 `g7615v1`（3 MiB boot，zte3m：stage2 + 槽位 + 厂商区保留）、`skd848`（standard）仍走 boot 分区 stage2 合成/校验流程；profile 未配置 `uboot_target` 时保持原行为。
