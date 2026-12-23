@@ -159,6 +159,7 @@ zx27913x-uboot-tools flash-uboot --profile sg350h --image <loader> --confirm FLA
 
 ## 版本
 
+- **v1.3.0**（2026-12-23）：Windows 助手新增「一键备份分区」按钮（备份全部 MTD 分区到 exe 同目录 `backup\<时间戳>\`，文件 `mtdN-分区名.bin` + `backup.txt`）；点击「一键刷入」先弹出询问框：是=先备份再刷入，否=直接刷入，取消=停止；Linux 工具新增 `stream-out --port <p> --file <path>` 供设备端流式发送分区。
 - **v1.2.2**（2026-12-23）：修复 Windows 助手登录误判——登录横幅含 `ln: /lib/libjli.so: Permission denied` 时不再被当成认证失败（仅匹配 incorrect / login failed / authentication failure / access denied）；密码框保持明文。
 - **v1.2.1**（2026-12-23）：Windows 助手支持非特权 Telnet 会话（`~ $`）：自动读取设备信息判断机型后按机型固定特权密码 `su` 提权（SG350H `aDm8H%MdA`）；修正提示符匹配（`~ $`/`~ #` 无尾随空格）与提权后提示符判定。
 - **v1.2.0**（2026-12-23）：新增 Windows Telnet 一键刷机助手（`zx27913x-uboot2-helper.exe`，单文件 GUI，原生 Win32 无依赖）；Linux 工具新增 `flash-uboot` 非交互子命令（复用 kernel 槽 / env 引导双模式自动判断），供 Windows 助手 Telnet 推送后执行。

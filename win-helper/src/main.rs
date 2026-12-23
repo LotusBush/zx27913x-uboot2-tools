@@ -1,9 +1,10 @@
 #![windows_subsystem = "windows"]
 
 use std::ffi::c_void;
-use std::io::{self, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
+use std::fs::File;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,12 @@ const ID_USER: i32 = 103;
 const ID_PASS: i32 = 104;
 const ID_BTN: i32 = 105;
 const ID_STATUS: i32 = 106;
+const ID_BTN_BACK: i32 = 107;
+const MB_YESNOCANCEL: u32 = 0x00000003;
+const MB_ICONQUESTION: u32 = 0x00000020;
+const IDYES: i32 = 6;
+const IDNO: i32 = 7;
+const IDCANCEL: i32 = 2;
 
 #[repr(C)]
 struct WNDCLASSW {
@@ -88,6 +95,7 @@ extern "system" {
     fn PostQuitMessage(code: i32);
     fn LoadCursorW(inst: HINSTANCE, name: *const u16) -> HCURSOR;
     fn GetDlgItem(hwnd: HWND, id: i32) -> HWND;
+    fn MessageBoxW(hwnd: HWND, text: *const u16, caption: *const u16, flags: u32) -> i32;
     fn CreateFontW(h: i32, w: i32, esc: i32, orient: i32, weight: i32, italic: u32,
                    underline: u32, strike: u32, charset: u32, outprec: u32, clipprec: u32,
                    quality: u32, pitch: u32, face: *const u16) -> HFONT;
@@ -95,6 +103,17 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
+    fn GetLocalTime(st: *mut SYSTEMTIME);
+}
+#[repr(C)]
+struct SYSTEMTIME { year: u16, month: u16, dow: u16, day: u16, hour: u16, minute: u16, second: u16, ms: u16 }
+
+fn local_stamp() -> String {
+    unsafe {
+        let mut st: SYSTEMTIME = std::mem::zeroed();
+        GetLocalTime(&mut st);
+        format!("{:04}{:02}{:02}-{:02}{:02}{:02}", st.year, st.month, st.day, st.hour, st.minute, st.second)
+    }
 }
 #[link(name = "gdi32")]
 extern "system" {
@@ -138,6 +157,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 start_flash(hwnd);
                 return 0;
             }
+            if id == ID_BTN_BACK && code == BN_CLICKED {
+                start_backup(hwnd);
+                return 0;
+            }
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_DESTROY => { PostQuitMessage(0); 0 }
@@ -154,25 +177,45 @@ unsafe fn mk_control(class: &str, text: &str, style: u32, x: i32, y: i32, w: i32
     hw
 }
 
-unsafe fn start_flash(hwnd: HWND) {
+unsafe fn set_busy(hwnd: HWND, busy: bool) {
+    EnableWindow(GetDlgItem(hwnd, ID_BTN), if busy { 0 } else { 1 });
+    EnableWindow(GetDlgItem(hwnd, ID_BTN_BACK), if busy { 0 } else { 1 });
+}
+
+unsafe fn read_fields(hwnd: HWND) -> (String, u16, String, String) {
     let ip = get_text(GetDlgItem(hwnd, ID_IP));
-    let port_s = get_text(GetDlgItem(hwnd, ID_PORT));
+    let port: u16 = get_text(GetDlgItem(hwnd, ID_PORT)).trim().parse().unwrap_or(23);
     let user = get_text(GetDlgItem(hwnd, ID_USER));
     let pass = get_text(GetDlgItem(hwnd, ID_PASS));
-    let port: u16 = port_s.trim().parse().unwrap_or(23);
-    if ip.trim().is_empty() { ui_log(hwnd, "[错误] 请填写设备 IP"); return; }
-    let btn = GetDlgItem(hwnd, ID_BTN);
-    EnableWindow(btn, 0);
+    (ip.trim().to_string(), port, user.trim().to_string(), pass.trim().to_string())
+}
+
+unsafe fn start_flash(hwnd: HWND) {
+    let (ip, port, user, pass) = read_fields(hwnd);
+    if ip.is_empty() { ui_log(hwnd, "[错误] 请填写设备 IP"); return; }
+    let msg = wide("刷入前是否先备份设备全部分区？\n\n是：先备份到程序目录 backup\\时间标\\ 再刷入\n否：不备份，直接刷入\n取消：停止");
+    let cap = wide("一键刷入 zx27913x-uboot2");
+    let ans = MessageBoxW(hwnd, msg.as_ptr(), cap.as_ptr(), MB_YESNOCANCEL | MB_ICONQUESTION);
+    if ans == IDCANCEL { ui_log(hwnd, "已取消刷入。"); return; }
+    let do_backup = ans == IDYES;
+    set_busy(hwnd, true);
     let h = hwnd as isize;
-    let btn_i = btn as isize;
     thread::spawn(move || {
-        let r = run_flash(h as HWND, ip.trim(), port, user.trim(), pass.trim());
+        let r = run_flash(h as HWND, &ip, port, &user, &pass, do_backup);
         if let Err(e) = r { unsafe { ui_log(h as HWND, &format!("[失败] {e}")); } }
-        unsafe {
-            EnableWindow(btn_i as HWND, 1);
-            let t = wide("一键刷入zx27913x-uboot2引导");
-            SetWindowTextW(btn_i as HWND, t.as_ptr());
-        }
+        unsafe { set_busy(h as HWND, false); }
+    });
+}
+
+unsafe fn start_backup(hwnd: HWND) {
+    let (ip, port, user, pass) = read_fields(hwnd);
+    if ip.is_empty() { ui_log(hwnd, "[错误] 请填写设备 IP"); return; }
+    set_busy(hwnd, true);
+    let h = hwnd as isize;
+    thread::spawn(move || {
+        let r = run_backup(h as HWND, &ip, port, &user, &pass);
+        if let Err(e) = r { unsafe { ui_log(h as HWND, &format!("[失败] {e}")); } }
+        unsafe { set_busy(h as HWND, false); }
     });
 }
 
@@ -428,26 +471,27 @@ fn find_file(dir: &PathBuf, names: &[&str]) -> Option<PathBuf> {
     None
 }
 
-fn parse_mtd(output: &str) -> Vec<(String, u64)> {
+fn parse_mtd(output: &str) -> Vec<(u32, String, u64)> {
     let mut v = Vec::new();
     for line in output.lines() {
         let line = line.trim();
         if !line.starts_with("mtd") { continue; }
         let Some((head, rest)) = line.split_once(':') else { continue };
         if head[3..].chars().any(|c| !c.is_ascii_digit()) { continue; }
+        let Ok(idx) = head[3..].parse::<u32>() else { continue };
         let mut it = rest.split_whitespace();
         let Some(sz) = it.next() else { continue };
         let _es = it.next();
         let Ok(size) = u64::from_str_radix(sz, 16) else { continue };
         if let (Some(a), Some(b)) = (rest.find('"'), rest.rfind('"')) {
-            if b > a { v.push((rest[a + 1..b].to_string(), size)); }
+            if b > a { v.push((idx, rest[a + 1..b].to_string(), size)); }
         }
     }
     v
 }
 
-fn detect_model(probe: &str, parts: &[(String, u64)]) -> Option<(&'static str, &'static str)> {
-    let has = |name: &str, size: u64| parts.iter().any(|(n, s)| n == name && *s == size);
+fn detect_model(probe: &str, parts: &[(u32, String, u64)]) -> Option<(&'static str, &'static str)> {
+    let has = |name: &str, size: u64| parts.iter().any(|(_, n, s)| n == name && *s == size);
     let low = probe.to_lowercase();
     if has("GN25L95_datas", 0x100000) && has("others", 0x600000)
         && has("parameter tags", 0x400000)
@@ -466,7 +510,101 @@ fn detect_model(probe: &str, parts: &[(String, u64)]) -> Option<(&'static str, &
     None
 }
 
-fn run_flash(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str) -> io::Result<()> {
+fn backup_dir_for(exe_dir: &PathBuf) -> io::Result<PathBuf> {
+    let dir = exe_dir.join("backup").join(local_stamp());
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn do_backup_all(
+    tn: &mut Telnet,
+    ip: &str,
+    dir: &PathBuf,
+    parts: &[(u32, String, u64)],
+    tools_data: &[u8],
+    log: &dyn Fn(&str),
+) -> io::Result<()> {
+    log(&format!("备份目录: {}", dir.display()));
+    inject_receiver(tn, log)?;
+    push_file(tn, ip, "zxtools", tools_data, log)?;
+    let mut manifest = String::new();
+    for (idx, name, size) in parts {
+        let safe = name.replace(' ', "_");
+        let fname = format!("mtd{idx}-{safe}.bin");
+        log(&format!("下载 mtd{idx} {name}（{} 字节）-> {fname} ...", size));
+        let _ = tn.exec(&format!("killall zxtools 2>/dev/null || true; ( /tmp/zxtools stream-out --port 18090 --file /dev/mtdblock{idx} </dev/null >/dev/null 2>&1 & )"), 8000);
+        let mut stream = None;
+        for _ in 0..50 {
+            if let Ok(s) = TcpStream::connect(format!("{ip}:18090")) { stream = Some(s); break; }
+            thread::sleep(Duration::from_millis(100));
+        }
+        let mut stream = stream.ok_or_else(|| io::Error::new(io::ErrorKind::Other, format!("连接下载端口失败 mtd{idx}")))?;
+        stream.set_read_timeout(Some(Duration::from_secs(120)))?;
+        let mut f = BufWriter::new(File::create(dir.join(&fname))?);
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut total = 0u64;
+        loop {
+            let n = stream.read(&mut buf)?;
+            if n == 0 { break; }
+            f.write_all(&buf[..n])?;
+            total += n as u64;
+        }
+        f.flush()?;
+        if total != *size {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("mtd{idx} 备份大小不符：收到 {total}，分区 {size}")));
+        }
+        log(&format!("  [OK] {fname} ({total} 字节)"));
+        manifest.push_str(&format!("{fname}  {size}\n"));
+    }
+    std::fs::write(dir.join("backup.txt"), format!("model backup {}\n{}", local_stamp(), manifest))?;
+    let _ = tn.exec("rm -f /tmp/zxtools /tmp/zx_recv /upgtempfile/zx_recv; killall zxtools 2>/dev/null || true", 8000);
+    log(&format!("[备份完成] 所有分区已保存到 {}", dir.display()));
+    Ok(())
+}
+
+fn run_backup(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str) -> io::Result<()> {
+    let log = |s: &str| unsafe { ui_log(hwnd, s) };
+    log("========================================");
+    log("zx27913x-uboot2 一键备份分区");
+    log(&format!("目标 {ip}:{port}  用户 {user}"));
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|x| x.to_path_buf()))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::Other, "无法获取程序所在目录"))?;
+    let tools = find_file(&exe_dir, &["zx27913x-uboot-tools", "zx27913x-uboot-tools.bin", "zx27913x-uboot-tools-linux-aarch64"])
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "同目录缺少 Linux 二进制 zx27913x-uboot-tools"))?;
+    let tools_data = std::fs::read(&tools)?;
+
+    let mut tn = Telnet::connect(ip, port).map_err(|e| io::Error::new(e.kind(), format!("连接 Telnet 失败: {e}")))?;
+    log("[1/4] 已连接 Telnet，登录 ...");
+    let login_txt = tn.login(user, pass)?;
+    let root_now = tn.prompt_is_root() || login_txt.trim_end().ends_with('#');
+    log(if root_now { "登录成功，已是特权模式（root）。" } else { "登录成功，当前为非特权模式（普通用户）。" });
+    log("[2/4] 读取设备信息并判断机型 ...");
+    let probe_cmd = "cat /proc/mtd; echo ===CMD===; cat /proc/cmdline 2>/dev/null; echo ===MODEL===; cat /sys/firmware/devicetree/base/model 2>/dev/null; cat /tmp/sysinfo/model 2>/dev/null; echo; uname -a";
+    let (probe, _rc) = tn.exec(probe_cmd, 12000)?;
+    let parts = parse_mtd(&probe);
+    for l in probe.lines() {
+        let t = l.trim_end();
+        if !t.is_empty() { log(&format!("  {t}")); }
+    }
+    let (profile, model_name) = detect_model(&probe, &parts).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "自动识别机型失败（未匹配到已支持的 SG350H / G7615V1）")
+    })?;
+    log(&format!("识别机型: {model_name} → profile {profile}"));
+    if !root_now {
+        let priv_pass = match profile { "sg350h" => "aDm8H%MdA", _ => "" };
+        if priv_pass.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("机型 {model_name} 没有登记特权密码，无法提权")));
+        }
+        tn.escalate(priv_pass, &log)?;
+    }
+    log("[3/4] 准备接收器 ...");
+    log("[4/4] 下载全部分区 ...");
+    let dir = backup_dir_for(&exe_dir)?;
+    do_backup_all(&mut tn, ip, &dir, &parts, &tools_data, &log)?;
+    Ok(())
+}
+
+fn run_flash(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str, do_backup: bool) -> io::Result<()> {
     let log = |s: &str| unsafe { ui_log(hwnd, s) };
     log("========================================");
     log("zx27913x-uboot2 一键刷机助手");
@@ -516,9 +654,15 @@ fn run_flash(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str) -> io::Res
     let loader_data = std::fs::read(&loader)?;
     let tools_data = std::fs::read(&tools)?;
 
-    log("[3/5] 注入接收器并上传 Linux 刷写工具 ...");
-    inject_receiver(&mut tn, &log)?;
-    push_file(&mut tn, ip, "zxtools", &tools_data, &log)?;
+    if do_backup {
+        log("[3/5] 先备份设备全部分区 ...");
+        let bdir = backup_dir_for(&dir)?;
+        do_backup_all(&mut tn, ip, &bdir, &parts, &tools_data, &log)?;
+    } else {
+        log("[3/5] 注入接收器并上传 Linux 刷写工具 ...");
+        inject_receiver(&mut tn, &log)?;
+        push_file(&mut tn, ip, "zxtools", &tools_data, &log)?;
+    }
     log("[4/5] 上传 loader 固件 ...");
     push_file(&mut tn, ip, "zxloader", &loader_data, &log)?;
 
@@ -569,7 +713,8 @@ fn main() {
         let _ = mk_control("EDIT", "root", WS_BORDER | ES_AUTOHSCROLL, 408, 14, 100, 26, hwnd, ID_USER, font);
         let _ = mk_control("STATIC", "密码", 0, 520, 18, 40, 22, hwnd, 0, font);
         let _ = mk_control("EDIT", "Zte521", WS_BORDER | ES_AUTOHSCROLL, 566, 14, 170, 26, hwnd, ID_PASS, font);
-        let _ = mk_control("BUTTON", "一键刷入zx27913x-uboot2引导", BS_PUSHBUTTON | WS_TABSTOP, 15, 52, 330, 36, hwnd, ID_BTN, font);
+        let _ = mk_control("BUTTON", "一键刷入zx27913x-uboot2引导", BS_PUSHBUTTON | WS_TABSTOP, 15, 52, 280, 36, hwnd, ID_BTN, font);
+        let _ = mk_control("BUTTON", "一键备份分区", BS_PUSHBUTTON | WS_TABSTOP, 305, 52, 180, 36, hwnd, ID_BTN_BACK, font);
         let _ = mk_control("EDIT", "", WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
                            15, 102, 750, 460, hwnd, ID_STATUS, font);
         ShowWindow(hwnd, SW_SHOW);

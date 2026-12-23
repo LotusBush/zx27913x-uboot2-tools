@@ -43,6 +43,8 @@ struct Args {
     allow_nonblank_slot: bool,
     stage2: String,
     image: String,
+    port: u32,
+    file: String,
     slot_a: String,
     slot_b: String,
     sets: Vec<(String, String)>,
@@ -70,6 +72,8 @@ fn parse(argv: &[String]) -> (String, Args) {
         allow_nonblank_slot: false,
         stage2: String::new(),
         image: String::new(),
+        port: 0,
+        file: String::new(),
         slot_a: String::new(),
         slot_b: String::new(),
         sets: Vec::new(),
@@ -94,6 +98,8 @@ fn parse(argv: &[String]) -> (String, Args) {
             "--confirm" => a.confirm = take(),
             "--stage2" => a.stage2 = take(),
             "--image" => a.image = take(),
+            "--port" => a.port = take().parse().unwrap_or(0),
+            "--file" => a.file = take(),
             "--slot-a" => a.slot_a = take(),
             "--slot-b" => a.slot_b = take(),
             "--listen" => a.listen = take(),
@@ -136,9 +142,31 @@ fn profile_ref(args: &Args) -> &'static ubtools::profiles::Profile {
         .expect("--model <id> required for pack")
 }
 
+fn cmd_stream_out(args: &Args) -> io::Result<()> {
+    use std::io::{Read, Write};
+    if args.file.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "需要 --file <path> --port <port>"));
+    }
+    let port: u16 = if args.port == 0 { 18090 } else { args.port as u16 };
+    let listener = std::net::TcpListener::bind(("0.0.0.0", port))?;
+    let (mut sock, _peer) = listener.accept()?;
+    let mut f = std::fs::File::open(&args.file)?;
+    let mut buf = vec![0u8; 128 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 { break; }
+        sock.write_all(&buf[..n])?;
+    }
+    let _ = sock.flush();
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let (cmd, args) = parse(&argv);
+    if cmd == "stream-out" {
+        return cmd_stream_out(&args);
+    }
     if cmd == "pack" {
         // Compose a full boot image from THIS device's backup, replacing stage2
         // and slots, then attach the ZXB1 header. Mirrors rtl9617c semantics:
@@ -287,6 +315,7 @@ fn main() -> io::Result<()> {
             }
             println!("environment written to {} copy/copies and readback verified", profile.env_regions.len());
         }
+        "stream-out" => cmd_stream_out(&args)?,
         "flash-uboot" => {
             if args.image.is_empty() {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "需要 --image <loader 文件>"));
