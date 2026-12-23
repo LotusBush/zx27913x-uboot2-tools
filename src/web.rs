@@ -810,26 +810,42 @@ pub fn flash_uboot_cli(profile: &'static Profile, image_path: &str, confirm: &st
     Ok(log.take())
 }
 
-/// 定位物理区间所在分区并读写打开；若该分区只读（EPERM），退回 mtd0 whole 用绝对物理偏移写。
-fn open_phys_rw(phys: u64, size: u64, in_part_off: u64, label: &str, log: &Log) -> io::Result<(Mtd, u64)> {
+/// 定位物理区间所在分区并写入；打开/擦除/写入任一步 EPERM 时退回 mtd0 whole 用绝对物理偏移重试。
+fn write_phys_region(
+    phys: u64,
+    size: u64,
+    in_part_off: u64,
+    data: &[u8],
+    label: &str,
+    part_label: &str,
+    log: &Log,
+) -> io::Result<(Mtd, u64)> {
     let part = find_phys_part_exact(phys, size)?;
-    match open_mtd_rw(&part, label) {
-        Ok(m) => Ok((m, in_part_off)),
+    let len = data.len() as u64;
+    let first = match open_mtd_rw(&part, label) {
+        Ok(m) => ops::write_region(&m, in_part_off, len, data).map(|_| (m, in_part_off)),
+        Err(e) => Err(e),
+    };
+    match first {
+        Ok(x) => Ok(x),
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            let abs = phys + in_part_off;
+            log.push(&format!(
+                "{}（{}）写入被拒（{e}），改用 mtd0 whole 绝对地址 0x{:x} 重试",
+                label, part_label, abs
+            ));
             let parts = mtd::discover()?;
             let whole = parts
                 .iter()
                 .find(|p| p.offset == Some(0) && p.size >= phys + size)
                 .cloned()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{label}（{}）只读且找不到可用 mtd0 whole: {e}", part.name)))?;
-            log.push(&format!(
-                "{label}（{}）分区只读（{e}），改用 mtd0（{}）绝对地址 0x{:x} 写入",
-                part.name, whole.name, phys + in_part_off
-            ));
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{label}（{}）只读且找不到可用 mtd0 whole: {e}", part_label)))?;
             let m = open_mtd_rw(&whole, "mtd0 whole")?;
-            Ok((m, phys + in_part_off))
+            ops::write_region(&m, abs, len, data)
+                .map_err(|e| io::Error::new(e.kind(), format!("写 {label} 到 mtd0 whole(0x{abs:x}) 失败: {e}")))?;
+            Ok((m, abs))
         }
-        Err(e) => Err(e),
+        Err(e) => Err(io::Error::new(e.kind(), format!("写 {label}（{part_label}）失败: {e}"))),
     }
 }
 
@@ -867,11 +883,17 @@ fn do_flash_env_template(spec: &EnvTemplateInstall, uimg: &[u8], log: &Log) -> i
     ));
     log.push(&format!("env bootcmd: {}", spec.bootcmd));
 
-    let (omtd, o_off) = open_phys_rw(spec.loader_part_phys, spec.loader_part_size, spec.loader_offset, spec.loader_label, log)?;
     let mut buf = vec![0xFFu8; spec.loader_slot_len as usize];
     buf[..uimg.len()].copy_from_slice(uimg);
-    ops::write_region(&omtd, o_off, spec.loader_slot_len, &buf)
-        .map_err(|e| io::Error::new(e.kind(), format!("写 loader 到 {}（{}）失败: {e}", spec.loader_label, spec.loader_partition)))?;
+    let (omtd, o_off) = write_phys_region(
+        spec.loader_part_phys,
+        spec.loader_part_size,
+        spec.loader_offset,
+        &buf,
+        spec.loader_label,
+        spec.loader_partition,
+        log,
+    )?;
     log.push(&format!(
         "loader 已写入 {}（{}）offset 0x{:x}，{} 字节（0xFF 补齐到 {}），逐块读回校验通过",
         spec.loader_label,
@@ -881,9 +903,15 @@ fn do_flash_env_template(spec: &EnvTemplateInstall, uimg: &[u8], log: &Log) -> i
         human(spec.loader_slot_len)
     ));
 
-    let (emtd, e_off) = open_phys_rw(spec.env_part_phys, spec.env_part_size, spec.env_offset, spec.env_label, log)?;
-    ops::write_region(&emtd, e_off, spec.env_size, &env)
-        .map_err(|e| io::Error::new(e.kind(), format!("写 env 模板到 {}（{}）失败: {e}", spec.env_label, spec.env_partition)))?;
+    let (emtd, e_off) = write_phys_region(
+        spec.env_part_phys,
+        spec.env_part_size,
+        spec.env_offset,
+        &env,
+        spec.env_label,
+        spec.env_partition,
+        log,
+    )?;
     let back = emtd.read(e_off, spec.env_size as usize)?;
     if back.len() != spec.env_size as usize {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "env 区读回不完整"));

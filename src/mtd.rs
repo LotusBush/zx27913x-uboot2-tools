@@ -178,22 +178,35 @@ impl Mtd {
         }
     }
 
-    /// Prefer block node writes; fall back to char node (mtdchar write / lseek+write).
+    fn write_char(&self, buf: &[u8], off: u64) -> io::Result<usize> {
+        match self.raw.write_at(buf, off) {
+            Ok(n) => Ok(n),
+            Err(e) => {
+                // 有些内核 mtdchar 无 pwrite，退回 lseek + write
+                let rc = unsafe { libc::lseek(self.raw.as_raw_fd(), off as libc::off_t, libc::SEEK_SET) };
+                if rc < 0 {
+                    return Err(e);
+                }
+                use std::io::Write;
+                (&self.raw).write(buf)
+            }
+        }
+    }
+
+    /// Prefer block node writes; if the kernel rejects mtdblock writes (EPERM,
+    /// e.g. mtdblock_ro-style driver) fall back to the char node.
     pub fn write_at_io(&self, buf: &[u8], off: u64) -> io::Result<usize> {
         match &self.block {
-            Some(b) => b.write_at(buf, off),
-            None => match self.raw.write_at(buf, off) {
+            Some(b) => match b.write_at(buf, off) {
                 Ok(n) => Ok(n),
-                Err(e) => {
-                    // 有些内核 mtdchar 无 pwrite，退回 lseek + write
-                    let rc = unsafe { libc::lseek(self.raw.as_raw_fd(), off as libc::off_t, libc::SEEK_SET) };
-                    if rc < 0 {
-                        return Err(e);
-                    }
-                    use std::io::Write;
-                    (&self.raw).write(buf)
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(libc::EPERM) => {
+                    self.write_char(buf, off).map_err(|e2| {
+                        io::Error::new(e2.kind(), format!("block 节点写失败({e})，char 节点写也失败({e2})"))
+                    })
                 }
+                Err(e) => Err(e),
             },
+            None => self.write_char(buf, off),
         }
     }
 

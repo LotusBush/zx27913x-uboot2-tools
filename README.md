@@ -162,6 +162,7 @@ zx27913x-uboot-tools flash-uboot --profile sg350h --image <loader> --confirm FLA
 
 ## 版本
 
+- **v1.3.10**（2026-12-23）：G7615 写入 EPERM 真因处理——`/dev/mtdblockN` 写入返回 EPERM（只读型 mtdblock）时自动改用 `/dev/mtdN` 字符节点写（pwrite，失败再 lseek+write）；整个分区写入仍 EPERM 时回退 `mtd0 whole` 绝对地址重试。
 - **v1.3.9**（2026-12-23）：G7615 写入 EPERM 处理——`Mtd::open` 错误带路径/分区/flags 上下文；`/dev/mtdblockN` O_RDWR 被拒时回退用 `/dev/mtdN` 字符设备读写；目标分区只读时回退 `mtd0 whole` 按绝对物理地址写入；擦除/写入错误带偏移。
 - **v1.3.8**（2026-12-23）：备份回传改用 `/dev/mtdN` 字符设备读取（优先，与 Web 备份路径一致；无则退回 `/dev/mtdblockN`），解决 G7615 上经 mtdblock 4KB 分页读只有 ~0.8 MB/s 的问题。
 - **v1.3.7**（2026-12-23）：备份速度优化与可观测性——`stream-out` 设备端 1 MiB 块 + 4 MiB SO_SNDBUF/TCP_NODELAY；Windows 助手收端 1 MiB 块 + 4 MiB SO_RCVBUF；每个分区日志输出 MB/s 与耗时，备份结束输出总量/平均速率。
