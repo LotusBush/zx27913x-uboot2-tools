@@ -42,6 +42,9 @@
 - 加机型 = 在 `MODELS` 末尾追加一项 + 新增一个 `detect_xxx` 函数；不改已有项、不改公共流程；
   loader 由 `loader_files` 数据驱动，特权提权由 `priv_pass` 驱动。
 - `detect_xxx` 必须只依据设备返回特征（分区名+大小、model 字符串），不能靠“非 A 即 B”的兜底。
+- 新机型若需新刷入方式：在 `src/` 加**独立可选表/模块**（如 `env_tmpl_install.rs`），命令行走 CLI 分支查表；
+  **Web 页（`flash_form_html`/`flash_hint`/`do_flash`）必须同步改**，不能只改 CLI 而页面仍是旧表单。
+  新机型要登记 `MODELS` 的 `loader_files`（第 1 个是推荐文件名），并在发布说明写明 loader 获取方式。
 - 公共流程（登录→探测→提权→注入 zx_recv→上传→flash-uboot/备份）不允许出现 `match profile`。
 
 ## 4. 回归门槛（每次发版前）
@@ -71,6 +74,6 @@ cargo build --release --target x86_64-pc-windows-gnu --manifest-path win-helper/
 | profile | 识别特征 | kernel 槽 | env 引导 | 特权密码 |
 |---|---|---|---|---|
 | `sg350h` | 保留分区物理地址+大小（boot@0 2M、kernel1@0x2200000 32M、others@0x4200000 6M、parameter tags@0x4800000 4M、GN25L95@0xff00000 1M） | `uboot_target` 0x200000/2M + BootImageNum 归零 | `env_boot` others 0x4300000 1M + mtd1 0x180000 env bootcmd | `aDm8H%MdA` |
-| `g7615v1` | mtd 签名（u-boot 3M / dbus / kernel1 48M…） | 无（旧 zte3m boot 流程） | env 模板模式（`src/env_tmpl_install.rs` 独立表：loader→others 0x320000、env 0x280000 整块模板） | （未登记） |
+| `g7615v1` | mtd 签名（u-boot 3M / others 2M / kernel1 48M / dbus 2M…） | 无 | env 模板模式：`src/env_tmpl_install.rs` 独立表（legacy uImage → others 0x320000/1.9M + u-boot 0x280000 env 128K 整块模板） | （未登记；原厂 Telnet 以 root 登录） |
 | `skd848` | mtd 签名 | 无 | 无 | （未登记） |
 | `generic` | 兜底（仅备份） | - | - | - |
