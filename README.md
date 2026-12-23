@@ -161,6 +161,7 @@ zx27913x-uboot-tools flash-uboot --profile sg350h --image <loader> --confirm FLA
 
 ## 版本
 
+- **v1.3.3**（2026-12-23）：备份目录去掉时间戳，直接用设备名（`backup\<profile>\`，如 `backup\sg350h\`），重复备份直接覆盖同名文件。
 - **v1.3.2**（2026-12-23）：修复“先备份再刷入”时备份收尾误删 `/tmp/zxtools` 与 `/tmp/zx_recv` 导致后续上传 loader 卡住/失败；备份后刷入复用已上传工具（keep_tmp），单按钮备份仍清理。
 - **v1.3.1**（2026-12-23）：规范化多机型隔离——Windows 助手改为 `MODELS` 独立机型表（profile/标题/特权密码/loader 候选/专属 detect 函数），公共流程零机型分支；新增 `docs/ADDING-MODEL.md` SOP；新增 SG350H profile 契约回归测试（13 项）。
 - **v1.3.0**（2026-12-23）：Windows 助手新增「一键备份分区」按钮（备份全部 MTD 分区到 exe 同目录 `backup\<时间戳>\`，文件 `mtdN-分区名.bin` + `backup.txt`）；点击「一键刷入」先弹出询问框：是=先备份再刷入，否=直接刷入，取消=停止；Linux 工具新增 `stream-out --port <p> --file <path>` 供设备端流式发送分区。

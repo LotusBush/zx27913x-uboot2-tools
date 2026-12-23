@@ -193,7 +193,7 @@ unsafe fn read_fields(hwnd: HWND) -> (String, u16, String, String) {
 unsafe fn start_flash(hwnd: HWND) {
     let (ip, port, user, pass) = read_fields(hwnd);
     if ip.is_empty() { ui_log(hwnd, "[错误] 请填写设备 IP"); return; }
-    let msg = wide("刷入前是否先备份设备全部分区？\n\n是：先备份到程序目录 backup\\时间标\\ 再刷入\n否：不备份，直接刷入\n取消：停止");
+    let msg = wide("刷入前是否先备份设备全部分区？\n\n是：先备份到程序目录 backup\\设备名\\ 再刷入\n否：不备份，直接刷入\n取消：停止");
     let cap = wide("一键刷入 zx27913x-uboot2");
     let ans = MessageBoxW(hwnd, msg.as_ptr(), cap.as_ptr(), MB_YESNOCANCEL | MB_ICONQUESTION);
     if ans == IDCANCEL { ui_log(hwnd, "已取消刷入。"); return; }
@@ -543,8 +543,12 @@ fn model_names() -> String {
     MODELS.iter().map(|m| m.profile).collect::<Vec<_>>().join(" / ")
 }
 
-fn backup_dir_for(exe_dir: &PathBuf) -> io::Result<PathBuf> {
-    let dir = exe_dir.join("backup").join(local_stamp());
+fn backup_dir_for(exe_dir: &PathBuf, model: &WinModel) -> io::Result<PathBuf> {
+    // 备份目录直接用设备名（profile id，如 sg350h），重复备份直接覆盖同名文件。
+    // 只放安全字符，避免路径问题。
+    let safe: String = model.profile.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+    let name = if safe.is_empty() { "device".to_string() } else { safe };
+    let dir = exe_dir.join("backup").join(name);
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -590,7 +594,7 @@ fn do_backup_all(
         log(&format!("  [OK] {fname} ({total} 字节)"));
         manifest.push_str(&format!("{fname}  {size}\n"));
     }
-    std::fs::write(dir.join("backup.txt"), format!("model backup {}\n{}", local_stamp(), manifest))?;
+    std::fs::write(dir.join("backup.txt"), format!("backup {}\n{}", local_stamp(), manifest))?;
     if !keep_tmp {
         let _ = tn.exec("rm -f /tmp/zxtools /tmp/zx_recv /upgtempfile/zx_recv; killall zxtools 2>/dev/null || true", 8000);
     } else {
@@ -636,7 +640,7 @@ fn run_backup(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str) -> io::Re
     }
     log("[3/4] 准备接收器 ...");
     log("[4/4] 下载全部分区 ...");
-    let dir = backup_dir_for(&exe_dir)?;
+    let dir = backup_dir_for(&exe_dir, model)?;
     do_backup_all(&mut tn, ip, &dir, &parts, &tools_data, false, &log)?;
     Ok(())
 }
@@ -687,7 +691,7 @@ fn run_flash(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str, do_backup:
 
     if do_backup {
         log("[3/5] 先备份设备全部分区 ...");
-        let bdir = backup_dir_for(&dir)?;
+        let bdir = backup_dir_for(&dir, model)?;
         do_backup_all(&mut tn, ip, &bdir, &parts, &tools_data, true, &log)?;
         log("[3/5] 备份完成，继续复用 /tmp/zxtools 与接收器 ...");
     } else {
