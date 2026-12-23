@@ -27,7 +27,6 @@ const ES_MULTILINE: u32 = 0x0004;
 const ES_AUTOVSCROLL: u32 = 0x0040;
 const ES_AUTOHSCROLL: u32 = 0x0080;
 const ES_READONLY: u32 = 0x0800;
-const ES_PASSWORD: u32 = 0x0020;
 const BS_PUSHBUTTON: u32 = 0;
 const SW_SHOW: i32 = 5;
 const WM_SETFONT: u32 = 0x0030;
@@ -567,7 +566,7 @@ fn main() {
         let _ = mk_control("STATIC", "用户名", 0, 350, 18, 52, 22, hwnd, 0, font);
         let _ = mk_control("EDIT", "root", WS_BORDER | ES_AUTOHSCROLL, 408, 14, 100, 26, hwnd, ID_USER, font);
         let _ = mk_control("STATIC", "密码", 0, 520, 18, 40, 22, hwnd, 0, font);
-        let _ = mk_control("EDIT", "Zte521", WS_BORDER | ES_AUTOHSCROLL | ES_PASSWORD, 566, 14, 170, 26, hwnd, ID_PASS, font);
+        let _ = mk_control("EDIT", "Zte521", WS_BORDER | ES_AUTOHSCROLL, 566, 14, 170, 26, hwnd, ID_PASS, font);
         let _ = mk_control("BUTTON", "一键刷入zx27913x-uboot2引导", BS_PUSHBUTTON | WS_TABSTOP, 15, 52, 330, 36, hwnd, ID_BTN, font);
         let _ = mk_control("EDIT", "", WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
                            15, 102, 750, 460, hwnd, ID_STATUS, font);
