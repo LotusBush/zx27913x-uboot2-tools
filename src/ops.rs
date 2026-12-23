@@ -221,11 +221,18 @@ pub fn region_is_blank(mtd: &Mtd, start: u64, len: u64) -> io::Result<bool> {
 }
 
 pub fn write_region(mtd: &Mtd, start: u64, len: u64, data: &[u8]) -> io::Result<()> {
+    write_region_ex(mtd, start, len, data).map(|_| ())
+}
+
+/// Same as write_region but returns true when any block had to be written via
+/// the mtdchar node (callers must then read back via the char node too).
+pub fn write_region_ex(mtd: &Mtd, start: u64, len: u64, data: &[u8]) -> io::Result<bool> {
     let es = mtd.erase_size() as u64;
     if start % es != 0 || len % es != 0 {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("region 0x{start:x}+0x{len:x} is not erase-block aligned")));
     }
     let mut block_index = 0u64;
+    let mut used_char = false;
     loop {
         let off = start + block_index * es;
         if off >= start + len {
@@ -240,10 +247,12 @@ pub fn write_region(mtd: &Mtd, start: u64, len: u64, data: &[u8]) -> io::Result<
         if take > 0 {
             block[0..take].copy_from_slice(&data[rel..rel + take]);
         }
-        mtd.write_eraseblock_verified(off, &block)?;
+        if mtd.write_eraseblock_verified(off, &block)? {
+            used_char = true;
+        }
         block_index += 1;
     }
-    Ok(())
+    Ok(used_char)
 }
 
 /// Brick guard per the rtl9617c-migration-tools / an758x-stock2ubi model:

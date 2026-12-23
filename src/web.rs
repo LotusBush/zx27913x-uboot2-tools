@@ -819,11 +819,11 @@ fn write_phys_region(
     label: &str,
     part_label: &str,
     log: &Log,
-) -> io::Result<(Mtd, u64)> {
+) -> io::Result<(Mtd, u64, bool)> {
     let part = find_phys_part_exact(phys, size)?;
     let len = data.len() as u64;
     let first = match open_mtd_rw(&part, label) {
-        Ok(m) => ops::write_region(&m, in_part_off, len, data).map(|_| (m, in_part_off)),
+        Ok(m) => ops::write_region_ex(&m, in_part_off, len, data).map(|c| (m, in_part_off, c)),
         Err(e) => Err(e),
     };
     match first {
@@ -841,9 +841,9 @@ fn write_phys_region(
                 .cloned()
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{label}（{}）只读且找不到可用 mtd0 whole: {e}", part_label)))?;
             let m = open_mtd_rw(&whole, "mtd0 whole")?;
-            ops::write_region(&m, abs, len, data)
+            let c = ops::write_region_ex(&m, abs, len, data)
                 .map_err(|e| io::Error::new(e.kind(), format!("写 {label} 到 mtd0 whole(0x{abs:x}) 失败: {e}")))?;
-            Ok((m, abs))
+            Ok((m, abs, c))
         }
         Err(e) => Err(io::Error::new(e.kind(), format!("写 {label}（{part_label}）失败: {e}"))),
     }
@@ -885,7 +885,7 @@ fn do_flash_env_template(spec: &EnvTemplateInstall, uimg: &[u8], log: &Log) -> i
 
     let mut buf = vec![0xFFu8; spec.loader_slot_len as usize];
     buf[..uimg.len()].copy_from_slice(uimg);
-    let (omtd, o_off) = write_phys_region(
+    let (_omtd, o_off, _o_char) = write_phys_region(
         spec.loader_part_phys,
         spec.loader_part_size,
         spec.loader_offset,
@@ -894,6 +894,9 @@ fn do_flash_env_template(spec: &EnvTemplateInstall, uimg: &[u8], log: &Log) -> i
         spec.loader_partition,
         log,
     )?;
+    if _o_char {
+        log.push("mtdblock 写入被拒，loader 已经由 /dev/mtdN 字符节点写入并用字符节点读回校验".to_string());
+    }
     log.push(&format!(
         "loader 已写入 {}（{}）offset 0x{:x}，{} 字节（0xFF 补齐到 {}），逐块读回校验通过",
         spec.loader_label,
@@ -903,7 +906,7 @@ fn do_flash_env_template(spec: &EnvTemplateInstall, uimg: &[u8], log: &Log) -> i
         human(spec.loader_slot_len)
     ));
 
-    let (emtd, e_off) = write_phys_region(
+    let (emtd, e_off, e_char) = write_phys_region(
         spec.env_part_phys,
         spec.env_part_size,
         spec.env_offset,
@@ -912,7 +915,13 @@ fn do_flash_env_template(spec: &EnvTemplateInstall, uimg: &[u8], log: &Log) -> i
         spec.env_partition,
         log,
     )?;
-    let back = emtd.read(e_off, spec.env_size as usize)?;
+    // 若写入走的是 mtdchar（mtdblock 写被拒），读回也必须走 mtdchar，
+    // 否则 mtdblock 页缓存会返回旧数据造成 readback mismatch。
+    let back = if e_char {
+        emtd.read_fresh(e_off, spec.env_size as usize)?
+    } else {
+        emtd.read(e_off, spec.env_size as usize)?
+    };
     if back.len() != spec.env_size as usize {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "env 区读回不完整"));
     }

@@ -195,19 +195,50 @@ impl Mtd {
 
     /// Prefer block node writes; if the kernel rejects mtdblock writes (EPERM,
     /// e.g. mtdblock_ro-style driver) fall back to the char node.
-    pub fn write_at_io(&self, buf: &[u8], off: u64) -> io::Result<usize> {
+    /// Returns (bytes_written, used_char_node).
+    pub fn write_at_io(&self, buf: &[u8], off: u64) -> io::Result<(usize, bool)> {
         match &self.block {
             Some(b) => match b.write_at(buf, off) {
-                Ok(n) => Ok(n),
+                Ok(n) => Ok((n, false)),
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(libc::EPERM) => {
-                    self.write_char(buf, off).map_err(|e2| {
+                    self.write_char(buf, off).map(|n| (n, true)).map_err(|e2| {
                         io::Error::new(e2.kind(), format!("block 节点写失败({e})，char 节点写也失败({e2})"))
                     })
                 }
                 Err(e) => Err(e),
             },
-            None => self.write_char(buf, off),
+            None => self.write_char(buf, off).map(|n| (n, true)),
         }
+    }
+
+    fn read_char(&self, buf: &mut [u8], off: u64) -> io::Result<usize> {
+        match self.raw.read_at(buf, off) {
+            Ok(n) => Ok(n),
+            Err(e) => {
+                let rc = unsafe { libc::lseek(self.raw.as_raw_fd(), off as libc::off_t, libc::SEEK_SET) };
+                if rc < 0 {
+                    return Err(e);
+                }
+                use std::io::Read;
+                (&self.raw).read(buf)
+            }
+        }
+    }
+
+    /// Read a region through the char node (coherent with mtdchar writes; the
+    /// mtdblock page cache is NOT invalidated by mtdchar writes).
+    pub fn read_fresh(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        let mut buf = vec![0u8; len];
+        let mut done = 0usize;
+        while done < len {
+            let n = self.read_char(&mut buf[done..], offset + done as u64)?;
+            if n == 0 {
+                break;
+            }
+            done += n;
+        }
+        buf.truncate(done);
+        Ok(buf)
     }
 
     pub fn erase_size(&self) -> usize {
@@ -230,17 +261,19 @@ impl Mtd {
     }
 
     /// Write one eraseblock from `offset`, then read it back and compare.
-    pub fn write_eraseblock_verified(&self, offset: u64, data: &[u8]) -> io::Result<()> {
+    pub fn write_eraseblock_verified(&self, offset: u64, data: &[u8]) -> io::Result<bool> {
         let es = self.erase_size();
         assert_eq!(data.len(), es, "write buffer must be exactly one eraseblock");
         self.erase(offset, es as u64).map_err(|e| {
             io::Error::new(e.kind(), format!("MEMERASE 0x{:x}+0x{:x} (mtd{}) 失败: {e}", offset, es, self.partition.index))
         })?;
         let mut written = 0usize;
+        let mut used_char = false;
         while written < es {
-            let n = self.write_at_io(&data[written..], offset + written as u64).map_err(|e| {
-                io::Error::new(e.kind(), format!("写 0x{:x} (mtd{} {} 节点) 失败: {e}", offset + written as u64, self.partition.index, if self.block.is_some() { "block" } else { "char" }))
+            let (n, ch) = self.write_at_io(&data[written..], offset + written as u64).map_err(|e| {
+                io::Error::new(e.kind(), format!("写 0x{:x} (mtd{} 节点) 失败: {e}", offset + written as u64, self.partition.index))
             })?;
+            used_char |= ch;
             if n == 0 {
                 return Err(io::Error::new(io::ErrorKind::WriteZero, "write returned 0"));
             }
@@ -249,7 +282,12 @@ impl Mtd {
         let mut back = vec![0u8; es];
         let mut read = 0usize;
         while read < es {
-            let n = self.read_at_io(&mut back[read..], offset + read as u64)?;
+            // 经 char 节点写入后必须走 char 节点读回：mtdblock 页缓存不知道 char 写入
+            let n = if used_char {
+                self.read_char(&mut back[read..], offset + read as u64)?
+            } else {
+                self.read_at_io(&mut back[read..], offset + read as u64)?
+            };
             if n == 0 {
                 break;
             }
@@ -262,7 +300,7 @@ impl Mtd {
                 format!("readback mismatch: {bad} bytes differ at 0x{offset:x}"),
             ));
         }
-        Ok(())
+        Ok(used_char)
     }
 
     /// Stream a region's SHA-256 without loading it into memory.
