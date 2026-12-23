@@ -1,0 +1,17 @@
+[package]
+name = "zx27913x-uboot2-win-helper"
+version = "1.0.0"
+edition = "2021"
+license = "GPL-2.0-only"
+description = "Windows Telnet one-click helper for zx27913x-uboot2 loader flashing"
+
+[[bin]]
+name = "zx27913x-uboot2-helper"
+path = "src/main.rs"
+
+[profile.release]
+lto = true
+opt-level = "s"
+strip = true
+panic = "abort"
+codegen-units = 1

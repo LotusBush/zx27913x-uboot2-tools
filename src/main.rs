@@ -20,6 +20,7 @@ fn usage() -> ! {
   zx27913x-uboot-tools env-set  --profile <id> --set KEY=VALUE [--set ...] --confirm ENV\n\
   zx27913x-uboot-tools serve  --profile <id> [--listen 0.0.0.0:3333] [--staging-dir /var/tmp/zx-stage]   (browser UI: back up, then flash)
   zx27913x-uboot-tools flash  --profile <id> --stage2 <file> [--slot-a <file> --slot-b <file>]\n\
+  zx27913x-uboot-tools flash-uboot --profile <id> --image <loader> --confirm FLASH   (SG350H slot/env auto)\n\
                  [--allow-unknown for headerless images]\n\
   zx27913x-uboot-tools pack   --model <id> --stage2 <raw.bin> --out <packed.bin>   (adds ZXB1 model header)\n\
 \n\
@@ -41,6 +42,7 @@ struct Args {
     allow_unknown: bool,
     allow_nonblank_slot: bool,
     stage2: String,
+    image: String,
     slot_a: String,
     slot_b: String,
     sets: Vec<(String, String)>,
@@ -67,6 +69,7 @@ fn parse(argv: &[String]) -> (String, Args) {
         allow_unknown: false,
         allow_nonblank_slot: false,
         stage2: String::new(),
+        image: String::new(),
         slot_a: String::new(),
         slot_b: String::new(),
         sets: Vec::new(),
@@ -90,6 +93,7 @@ fn parse(argv: &[String]) -> (String, Args) {
             "--manifest" => a.manifest = take(),
             "--confirm" => a.confirm = take(),
             "--stage2" => a.stage2 = take(),
+            "--image" => a.image = take(),
             "--slot-a" => a.slot_a = take(),
             "--slot-b" => a.slot_b = take(),
             "--listen" => a.listen = take(),
@@ -282,6 +286,13 @@ fn main() -> io::Result<()> {
                 ops::write_region(&mtd, *start, *len, &image)?;
             }
             println!("environment written to {} copy/copies and readback verified", profile.env_regions.len());
+        }
+        "flash-uboot" => {
+            if args.image.is_empty() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "需要 --image <loader 文件>"));
+            }
+            let out = web::flash_uboot_cli(profile, &args.image, &args.confirm)?;
+            print!("{out}");
         }
         "flash" => {
             if args.confirm != "FLASH" {

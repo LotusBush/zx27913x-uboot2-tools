@@ -705,6 +705,83 @@ fn open_mtd_rw(p: &mtd::Partition, label: &str) -> io::Result<Mtd> {
     })
 }
 
+fn do_flash_kernel_write(
+    target: &UbootTarget,
+    spec: Option<&BootImageNumSpec>,
+    uimg: &[u8],
+    log: &Log,
+) -> io::Result<()> {
+    // 写 U-Boot 前必须读取 BootImageNum 并核对；不等于 required 时原地改写成 required
+    // （others 是明文文本状态头，只改首擦除块里的那 8 位十六进制值，其余字节原样保留）
+    if let Some(spec) = spec {
+        let live = bootimage_num_live(spec)?;
+        log.push(&format!(
+            "读取 {} BootImageNum = 0x{:08x}（要求 0x{:08x}）{}",
+            spec.label, live, spec.required, if live == spec.required { " ✓" } else { " ✗ → 原地改为 0" }
+        ));
+        if live != spec.required {
+            let opart = find_phys_part_exact(spec.phys, spec.size)?;
+            let omtd = open_mtd_rw(&opart, &spec.label)?;
+            let es = omtd.erase_size();
+            let mut block = omtd.read(0, es)?;
+            if block.len() < es {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{} 首擦除块读取不完整", spec.partition)));
+            }
+            patch_bootimage_num_value(&mut block, spec.offset, spec.required)?;
+            ops::write_region(&omtd, 0, es as u64, &block)?;
+            log.push(&format!("{}（{}）首擦除块 BootImageNum 原地改写为 0x{:08x}，读回校验通过", spec.label, spec.partition, spec.required));
+            let back = bootimage_num_live(spec)?;
+            log.push(&format!("复读 {} BootImageNum = 0x{:08x} {}", spec.label, back, if back == spec.required { "✓" } else { "✗" }));
+            if back != spec.required {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("BootImageNum 改写后仍不是 {}", spec.required)));
+            }
+        }
+    }
+
+    // 按物理地址定位写入分区（原厂= kernel0 / 自编= loader / ZWRT官方= ubiconcat0）
+    let tpart = find_phys_part(target.phys, target.offset + target.max_bytes)?;
+    if target.offset + target.max_bytes > tpart.size {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("写入范围 0x{:x}+0x{:x} 超出 {}({}，物理 0x{:x}) 分区大小 0x{:x}", target.offset, target.max_bytes, tpart.name, target.label, target.phys, tpart.size),
+        ));
+    }
+    let tmtd = open_mtd_rw(&tpart, target.label)?;
+    let mut buf = vec![0xFFu8; target.max_bytes as usize];
+    buf[..uimg.len()].copy_from_slice(uimg);
+    ops::write_region(&tmtd, target.offset, target.max_bytes, &buf)?;
+    log.push(&format!(
+        "U-Boot 已写入 {}（{}）offset 0x{:x}，{} 字节（0xFF 补齐到 {}），逐块读回校验通过",
+        target.label, target.partition, target.offset, uimg.len(), human(target.max_bytes)
+    ));
+    log.push("刷写完成；重启后由新 U-Boot 接管。");
+    Ok(())
+}
+
+/// Unattended CLI entry used by the Windows Telnet helper:
+/// `zx27913x-uboot-tools flash-uboot --profile <id> --image <file> --confirm FLASH`
+pub fn flash_uboot_cli(profile: &'static Profile, image_path: &str, confirm: &str) -> io::Result<String> {
+    if confirm != "FLASH" {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing: pass --confirm FLASH"));
+    }
+    let target = profile.uboot_target.as_ref()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("profile {} 不支持 flash-uboot（无 uboot_target）", profile.id)))?;
+    let uimg = std::fs::read(image_path)?;
+    let log = Log::new();
+    log.push(&format!("profile {} - {} 镜像 {} 字节", profile.id, profile.title, uimg.len()));
+    if !uimg.starts_with(&ZTE_SLOT_MAGIC) {
+        if let Some(eb) = &profile.env_boot {
+            let ctx = Ctx { profile, staging: String::new(), header: String::new() };
+            do_flash_env_boot(&ctx, &uimg, eb, &log)?;
+            return Ok(log.take());
+        }
+    }
+    validate_slot_image(&uimg, target)?;
+    log.push(&format!("U-Boot 镜像校验通过（{} 字节：ZTE slot 0x99999999 + FIT → kernel 槽模式）", uimg.len()));
+    do_flash_kernel_write(target, profile.bootimagenum.as_ref(), &uimg, &log)?;
+    Ok(log.take())
+}
+
 /// 按机型把 U-Boot 刷到指定位置（sg350h = 原厂 mt3 / kernel0 前 2 MiB）。
 /// 规则：先读取 BootImageNum，必须等于 required(0) 才允许写 U-Boot；
 /// 可在同一次提交里上传 mt7（others）镜像把 BootImageNum 复写为 0。
@@ -760,50 +837,7 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
         }
     }
 
-    // 写 U-Boot 前必须读取 BootImageNum 并核对；不等于 required 时原地改写成 required
-    // （others 是明文文本状态头，只改首擦除块里的那 8 位十六进制值，其余字节原样保留）
-    if let Some(spec) = spec {
-        let live = bootimage_num_live(spec)?;
-        log.push(&format!(
-            "读取 {} BootImageNum = 0x{:08x}（要求 0x{:08x}）{}",
-            spec.label, live, spec.required, if live == spec.required { " ✓" } else { " ✗ → 原地改为 0" }
-        ));
-        if live != spec.required {
-            let opart = find_phys_part_exact(spec.phys, spec.size)?;
-            let omtd = open_mtd_rw(&opart, &spec.label)?;
-            let es = omtd.erase_size();
-            let mut block = omtd.read(0, es)?;
-            if block.len() < es {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{} 首擦除块读取不完整", spec.partition)));
-            }
-            patch_bootimage_num_value(&mut block, spec.offset, spec.required)?;
-            ops::write_region(&omtd, 0, es as u64, &block)?;
-            log.push(&format!("{}（{}）首擦除块 BootImageNum 原地改写为 0x{:08x}，读回校验通过", spec.label, spec.partition, spec.required));
-            let back = bootimage_num_live(spec)?;
-            log.push(&format!("复读 {} BootImageNum = 0x{:08x} {}", spec.label, back, if back == spec.required { "✓" } else { "✗" }));
-            if back != spec.required {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("BootImageNum 改写后仍不是 {}", spec.required)));
-            }
-        }
-    }
-
-    // 按物理地址定位写入分区（原厂= kernel0 / 自编= loader / ZWRT官方= ubiconcat0）
-    let tpart = find_phys_part(target.phys, target.offset + target.max_bytes)?;
-    if target.offset + target.max_bytes > tpart.size {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("写入范围 0x{:x}+0x{:x} 超出 {}({}，物理 0x{:x}) 分区大小 0x{:x}", target.offset, target.max_bytes, tpart.name, target.label, target.phys, tpart.size),
-        ));
-    }
-    let tmtd = open_mtd_rw(&tpart, target.label)?;
-    let mut buf = vec![0xFFu8; target.max_bytes as usize];
-    buf[..uimg.len()].copy_from_slice(&uimg);
-    ops::write_region(&tmtd, target.offset, target.max_bytes, &buf)?;
-    log.push(&format!(
-        "U-Boot 已写入 {}（{}）offset 0x{:x}，{} 字节（0xFF 补齐到 {}），逐块读回校验通过",
-        target.label, target.partition, target.offset, uimg.len(), human(target.max_bytes)
-    ));
-    log.push("刷写完成；重启后由新 U-Boot 接管。");
+    do_flash_kernel_write(target, spec, &uimg, log)?;
     Ok(())
 }
 
