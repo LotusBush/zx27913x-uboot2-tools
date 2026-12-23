@@ -9,7 +9,7 @@
 use crate::env as envmod;
 use crate::mtd::{self, Mtd};
 use crate::ops::{self, Log};
-use crate::profiles::{BootImageNumSpec, Profile, UbootTarget};
+use crate::profiles::{BootImageNumSpec, EnvBootSpec, Profile, UbootTarget};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::FileExt;
@@ -232,8 +232,16 @@ fn flash_hint(p: &Profile) -> String {
         );
         if let Some(b) = &p.bootimagenum {
             s.push_str(&format!(
-                "<p class=\"hint\">{}（物理地址 0x{:x} 起 {}）未加密（文本状态头）：写入 U-Boot 前自动读取 BootImageNum，若不为 {} 则原地改写为 {}（只改该文本值，保留 others 其他内容），无需上传 mt7 镜像。</p>",
+                "<p class=\"hint\">{}（物理地址 0x{:x} 起 {}）未加密（文本状态头）：kernel 槽模式下，写入 U-Boot 前自动读取 BootImageNum，若不为 {} 则原地改写为 {}（只改该文本值，保留 others 其他内容），无需上传 mt7 镜像。</p>",
                 b.label, b.phys, human(b.size), b.required, b.required
+            ));
+        }
+        if let Some(eb) = &p.env_boot {
+            s.push_str(&format!(
+                "<p class=\"hint\">镜像头自动判断模式：ZTE slot 头（0x99999999…）= kernel 槽模式，写 {} 并保证 BootImageNum={}；非 ZTE slot 头（U-Boot legacy uImage，27 05 19 56）= env 引导模式，写 {}（{}）offset 0x{:x}（物理 0x{:x}，{}）并把 {}（{}）env 区 offset 0x{:x} 的 bootcmd 改为 <code>{}</code>。</p>",
+                t.label, p.bootimagenum.map(|b| b.required).unwrap_or(0), eb.loader_label, eb.loader_partition, eb.loader_offset,
+                eb.loader_part_phys + eb.loader_offset, human(eb.loader_max_bytes),
+                eb.env_label, eb.env_partition, eb.env_offset, eb.bootcmd
             ));
         }
         return s;
@@ -248,9 +256,17 @@ fn flash_form_html(ctx: &Ctx) -> String {
     }
     if let Some(t) = &p.uboot_target {
         if let Some(b) = &p.bootimagenum {
+            let extra = if let Some(eb) = &p.env_boot {
+                format!(
+                    "；或 env 引导模式：legacy uImage（27 05 19 56，≤ {}）→ 写 {} offset 0x{:x} + 改 env bootcmd",
+                    human(eb.loader_max_bytes), eb.loader_label, eb.loader_offset
+                )
+            } else {
+                String::new()
+            };
             return format!(
-                "<div class=\"row\"><div><label>U-Boot 镜像 — 写入 {}（物理 0x{:x}，{}）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"><p class=\"hint\">{}；写入前 BootImageNum 非 {} 会自动原地改为 {}。镜像须为 ZTE slot（0x99999999 头 + FIT d00dfeed@0x1e0，≤ {}）。</p></div></div>",
-                t.label, t.phys, human(t.max_bytes), bootimage_status_text(b), b.required, b.required, human(t.max_bytes)
+                "<div class=\"row\"><div><label>U-Boot 镜像 — 写入 {}（物理 0x{:x}，{}）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"><p class=\"hint\">{}；kernel 槽模式镜像须为 ZTE slot（0x99999999 头 + FIT d00dfeed@0x1e0，≤ {}），写入前 BootImageNum 非 {} 会自动原地改为 {}{}。按镜像头自动判断模式。</p></div></div>",
+                t.label, t.phys, human(t.max_bytes), bootimage_status_text(b), human(t.max_bytes), b.required, b.required, extra
             );
         }
         return format!(
@@ -541,6 +557,141 @@ fn validate_slot_image(img: &[u8], target: &UbootTarget) -> io::Result<()> {
     Ok(())
 }
 
+const LEGACY_UIMAGE_MAGIC: [u8; 4] = [0x27, 0x05, 0x19, 0x56];
+
+/// env 引导模式的 loader 镜像：U-Boot legacy uImage（magic 27 05 19 56）。
+fn validate_legacy_uimage(img: &[u8], max_bytes: u64) -> io::Result<()> {
+    if img.len() < 64 || img.len() > max_bytes as usize {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("U-Boot 镜像 {} 字节：应在 64..{} 之间", img.len(), max_bytes),
+        ));
+    }
+    if img[0..4] != LEGACY_UIMAGE_MAGIC {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "U-Boot 镜像既不是 ZTE slot（0x99999999）也不是 legacy uImage（27 05 19 56）",
+        ));
+    }
+    let ih_size = u32::from_be_bytes([img[12], img[13], img[14], img[15]]) as usize;
+    if ih_size == 0 || 64usize.checked_add(ih_size).map_or(true, |t| t > img.len()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("legacy uImage ih_size 无效（{}，文件 {} 字节）", ih_size, img.len()),
+        ));
+    }
+    Ok(())
+}
+
+/// 在整段 env 区（前 4 字节小端 CRC32 + NUL 分隔 key=value）里替换或追加 bootcmd，
+/// 重算 CRC。raw 必须是完整 env 区大小（0x80000）。
+fn apply_env_bootcmd(raw: &mut [u8], bootcmd: &str) -> io::Result<()> {
+    if raw.len() < 16 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env 区过小"));
+    }
+    let crc = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+    if crate::digest::crc32(&raw[4..]) != crc {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env CRC 校验失败，拒绝改写"));
+    }
+    let payload = &raw[4..];
+    let mut entries: Vec<Vec<u8>> = Vec::new();
+    let mut p = 0usize;
+    let mut found = false;
+    while p < payload.len() && payload[p] != 0 {
+        let mut e = p;
+        while e < payload.len() && payload[e] != 0 {
+            e += 1;
+        }
+        let ent = &payload[p..e];
+        if ent.starts_with(b"bootcmd=") {
+            let mut ne = b"bootcmd=".to_vec();
+            ne.extend_from_slice(bootcmd.as_bytes());
+            entries.push(ne);
+            found = true;
+        } else {
+            entries.push(ent.to_vec());
+        }
+        p = e + 1;
+    }
+    if !found {
+        let mut ne = b"bootcmd=".to_vec();
+        ne.extend_from_slice(bootcmd.as_bytes());
+        entries.push(ne);
+    }
+    let mut out = vec![0u8; raw.len()];
+    let mut o = 4usize;
+    for ent in &entries {
+        if o + ent.len() + 2 > out.len() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "env 空间不足"));
+        }
+        out[o..o + ent.len()].copy_from_slice(ent);
+        o += ent.len();
+        out[o] = 0;
+        o += 1;
+    }
+    out[o] = 0; /* 结尾双 NUL */
+    let c = crate::digest::crc32(&out[4..]);
+    out[0..4].copy_from_slice(&c.to_le_bytes());
+    raw.copy_from_slice(&out);
+    Ok(())
+}
+
+fn do_flash_env_boot(_ctx: &Ctx, uimg: &[u8], eb: &EnvBootSpec, log: &Log) -> io::Result<()> {
+    validate_legacy_uimage(uimg, eb.loader_max_bytes)?;
+    log.push(&format!(
+        "U-Boot 镜像校验通过（{} 字节：legacy uImage，无 ZTE slot 头 → env 引导模式）",
+        uimg.len()
+    ));
+    log.push(&format!(
+        "env 引导模式：不修改 BootImageNum；loader 写 {}（{}）offset 0x{:x}（物理 0x{:x}，{}），并更新 env bootcmd",
+        eb.loader_label,
+        eb.loader_partition,
+        eb.loader_offset,
+        eb.loader_part_phys + eb.loader_offset,
+        human(eb.loader_max_bytes)
+    ));
+    let opart = find_phys_part_exact(eb.loader_part_phys, eb.loader_part_size)?;
+    let omtd = open_mtd_rw(&opart, eb.loader_label)?;
+    let mut buf = vec![0xFFu8; eb.loader_max_bytes as usize];
+    buf[..uimg.len()].copy_from_slice(uimg);
+    ops::write_region(&omtd, eb.loader_offset, eb.loader_max_bytes, &buf)?;
+    log.push(&format!(
+        "loader 已写入 {}（{}）offset 0x{:x}，{} 字节（0xFF 补齐到 {}），逐块读回校验通过",
+        eb.loader_label,
+        eb.loader_partition,
+        eb.loader_offset,
+        uimg.len(),
+        human(eb.loader_max_bytes)
+    ));
+
+    let epart = find_phys_part_exact(eb.env_part_phys, eb.env_part_size)?;
+    let emtd = open_mtd_rw(&epart, eb.env_label)?;
+    let mut env = emtd.read(eb.env_offset, eb.env_size as usize)?;
+    if env.len() != eb.env_size as usize {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env 区读取不完整"));
+    }
+    apply_env_bootcmd(&mut env, eb.bootcmd)?;
+    ops::write_region(&emtd, eb.env_offset, eb.env_size, &env)?;
+    let back = emtd.read(eb.env_offset, eb.env_size as usize)?;
+    if back.len() != eb.env_size as usize {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env 区读回不完整"));
+    }
+    let crc = u32::from_le_bytes([back[0], back[1], back[2], back[3]]);
+    if crate::digest::crc32(&back[4..]) != crc {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env 读回 CRC 校验失败"));
+    }
+    let want = format!("bootcmd={}", eb.bootcmd);
+    if !back.windows(want.len()).any(|w| w == want.as_bytes()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env 读回未找到新的 bootcmd"));
+    }
+    log.push(&format!(
+        "env（{}）bootcmd 已更新为 \"{}\"（{} 区 offset 0x{:x}，CRC 读回校验通过）",
+        eb.env_partition, eb.bootcmd, eb.env_label, eb.env_offset
+    ));
+    log.push("刷写完成；重启后由 env bootcmd 引导 mt7 内的 loader。");
+    Ok(())
+}
+
 fn open_mtd_rw(p: &mtd::Partition, label: &str) -> io::Result<Mtd> {
     Mtd::open(p.clone()).map_err(|e| {
         if matches!(e.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem) {
@@ -563,8 +714,13 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
 
     let uimg = std::fs::read(stage_path(ctx, "uboot.bin"))
         .map_err(|_| io::Error::new(io::ErrorKind::NotFound, "请先选择 U-Boot 镜像"))?;
+    if !uimg.starts_with(&ZTE_SLOT_MAGIC) {
+        if let Some(eb) = &ctx.profile.env_boot {
+            return do_flash_env_boot(ctx, &uimg, eb, log);
+        }
+    }
     validate_slot_image(&uimg, target)?;
-    log.push(&format!("U-Boot 镜像校验通过（{} 字节：ZTE slot 0x99999999 + FIT）", uimg.len()));
+    log.push(&format!("U-Boot 镜像校验通过（{} 字节：ZTE slot 0x99999999 + FIT → kernel 槽模式）", uimg.len()));
 
     // 可选：先写 mt7（others）镜像复写 BootImageNum
     if let (Some(spec), Ok(data)) = (spec, std::fs::read(stage_path(ctx, "mt7.bin"))) {
@@ -654,6 +810,42 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_uimage_validation() {
+        let mut img = vec![0u8; 64 + 0x100];
+        img[0..4].copy_from_slice(&LEGACY_UIMAGE_MAGIC);
+        img[12..16].copy_from_slice(&0x100u32.to_be_bytes());
+        assert!(validate_legacy_uimage(&img, 0x100000).is_ok());
+        img[12..16].copy_from_slice(&0x101u32.to_be_bytes());
+        assert!(validate_legacy_uimage(&img, 0x100000).is_err());
+        img[12..16].copy_from_slice(&0x100u32.to_be_bytes());
+        assert!(validate_legacy_uimage(&img, 0x100).is_err());
+    }
+
+    #[test]
+    fn env_bootcmd_replaced_and_crc_recomputed() {
+        let mut raw = vec![0u8; 0x200];
+        let mut p = 4;
+        for e in [&b"baudrate=115200"[..], &b"bootcmd=zxboot"[..], &b"ipaddr=192.168.1.1"[..]] {
+            raw[p..p + e.len()].copy_from_slice(e);
+            p += e.len();
+            raw[p] = 0;
+            p += 1;
+        }
+        raw[p] = 0;
+        let c = crate::digest::crc32(&raw[4..]);
+        raw[0..4].copy_from_slice(&c.to_le_bytes());
+        let cmd = "nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000";
+        apply_env_bootcmd(&mut raw, cmd).unwrap();
+        let c2 = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+        assert_eq!(c2, crate::digest::crc32(&raw[4..]));
+        let txt = String::from_utf8_lossy(&raw[4..]);
+        assert!(txt.contains(&format!("bootcmd={cmd}")));
+        assert!(txt.contains("baudrate=115200"));
+        assert!(txt.contains("ipaddr=192.168.1.1"));
+        assert!(!txt.contains("bootcmd=zxboot"));
+    }
 
     #[test]
     fn generic_profile_is_gated_only_on_flash_step() {

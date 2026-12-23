@@ -23,15 +23,24 @@ ZTE ZX279131/132/133（当前实机验证：SG350H / ZX279133）**不拆机、�
    逐分区「下载」（建议全部保存），或切到「区域」页下载 boot 内偏移分区。
 
 3. 点 **下一步** → 确认已完成备份 → 进入 **② 刷入 U-Boot**：
-   - 上传 U-Boot 镜像（SG350H 用 [zwrt-uboot2](https://github.com/LotusBush/zwrt-uboot2) 的 `sg350h_loader_slot.bin`；必须是 ZTE slot 格式：`0x99999999 44444444 55555555 aaaaaaaa` 头 + FIT `d00dfeed@0x1e0`，≤ 2 MiB）；
+   - 上传 U-Boot 镜像（SG350H 用 zwrt-uboot2 的 loader 镜像，**按镜像头自动判断模式**）：
+     - **env 引导模式（公开发布版 `sg350h_loader_env.bin`）**：非 ZTE slot 头的 U-Boot legacy uImage（magic `27 05 19 56`，≤ 1 MiB）→ 写 others(mt7) `0x4300000` 起 1 MiB，并把 mtd1 env 的 `bootcmd` 改成 `nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000`；不动 BootImageNum；
+     - **kernel 槽模式（自用 `sg350h_loader_slot.bin`）**：ZTE slot 头（`0x99999999 44444444 55555555 aaaaaaaa` + FIT `d00dfeed@0x1e0`，≤ 2 MiB）→ 写 `0x200000` 起 2 MiB，写前把 `BootImageNum` 归零。
    - 输入确认词 `FLASH` → 点「开始刷写」；
-   - 日志会显示镜像校验、BootImageNum 读取/改写、逐块擦写与读回结果。
+   - 日志会显示镜像校验、模式判断、BootImageNum 读取/改写或 env bootcmd 更新、逐块擦写与读回结果。
 
    页面顶部会实时显示当前 `BootImageNum` 实测值。
 
 ## SG350H 刷写流程做了什么
 
-**写入位置**：物理地址 **0x200000** 起 2 MiB（原厂分区表里叫 `kernel0` / mt3；ZWRT 布局里叫
+工具按上传镜像的头自动判断引导模式：
+
+| 镜像头 | 模式 | 写入位置 | 额外动作 |
+|---|---|---|---|
+| `0x99999999 44444444 55555555 aaaaaaaa` + FIT@0x1e0（`sg350h_loader_slot.bin`） | kernel 槽模式（自用） | 物理 **0x200000** 起 2 MiB（kernel0 / mt3 / loader / 官方 ubiconcat0 前 2 MiB） | 写前读取 `BootImageNum`，不为 0 原地改为 `0x00000000` |
+| U-Boot legacy uImage `27 05 19 56`（`sg350h_loader_env.bin`） | env 引导模式（公开发布） | others(mt7) 内偏移 `0x100000` → 物理 **0x4300000** 起 1 MiB | 不动 `BootImageNum`；改写 mtd1 `0x180000` 的 env 区 512 KiB：替换 `bootcmd` 为 `nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000`（重算前 4 字节小端 CRC32 并读回校验） |
+
+**kernel 槽模式写入位置**：物理地址 **0x200000** 起 2 MiB（原厂分区表里叫 `kernel0` / mt3；ZWRT 布局里叫
 `loader`；ZWRT 官方布局里叫 `ubiconcat0` 的前 2 MiB）。按物理地址+大小定位，不依赖分区名或索引。
 
 **刷写前门禁**：
@@ -129,6 +138,7 @@ docs/             早期调研/架构文档（历史取证）
 
 ## 版本
 
+- **v1.1.0**（2026-12-23）：SG350H 双引导模式自动识别刷入。镜像头为 ZTE slot → 原 kernel 槽流程（BootImageNum 归零 + 写 0x200000）；非 ZTE slot（U-Boot legacy uImage）→ 新增 env 引导模式流程（写 others 0x4300000 1 MiB + 改写 mtd1 env bootcmd 并 CRC 读回校验）。
 - **v1.0.0**（2026-12-19）：SG350H 原厂固件实测通过；物理地址+大小机型识别；统一 `sg350h` profile（原厂 / ZWRT 官方 / 自编 ZWRT 布局通用）；BootImageNum 自动原地归零；启动不设门控、未适配机型仍可备份。
 
 ## 许可

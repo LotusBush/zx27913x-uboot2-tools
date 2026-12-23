@@ -48,6 +48,8 @@ pub struct Profile {
     pub uboot_target: Option<UbootTarget>,
     /// 写 U-Boot 前必须读取并核对的 BootImageNum 标记
     pub bootimagenum: Option<BootImageNumSpec>,
+    /// env 引导模式（非 ZTE slot 的 legacy uImage）：写到 others 空白区并改 env bootcmd
+    pub env_boot: Option<EnvBootSpec>,
     /// 旧式 /proc/mtd 签名（name,size，全部命中即可，用于无物理地址特征的老 profile）。
     pub mtd_signature: &'static [(&'static str, u64)],
     /// 物理地址特征 (offset,size)：保留分区的地址+大小，全部命中即认机型
@@ -91,6 +93,27 @@ pub struct BootImageNumSpec {
     pub size: u64,
 }
 
+/// env 引导模式刷写参数（SG350H：loader 写 others(mt7) 0x4300000 1 MiB，
+/// 并把 mtd1 内 env 区 0x180000..0x200000 的 bootcmd 改成从 mt7 加载）。
+#[derive(Clone, Copy)]
+pub struct EnvBootSpec {
+    pub loader_label: &'static str,
+    pub loader_partition: &'static str,
+    pub loader_part_phys: u64,
+    pub loader_part_size: u64,
+    /// 分区内偏移（others 内 0x100000 → 物理 0x4300000）
+    pub loader_offset: u64,
+    pub loader_max_bytes: u64,
+    pub env_label: &'static str,
+    pub env_partition: &'static str,
+    pub env_part_phys: u64,
+    pub env_part_size: u64,
+    /// 分区内偏移（boot 内 0x180000），大小 0x80000（4 块，前 4 字节 LE CRC32）
+    pub env_offset: u64,
+    pub env_size: u64,
+    pub bootcmd: &'static str,
+}
+
 pub const SG350H: Profile = Profile {
     id: "sg350h",
     family: "zx-sdk-thirdparty",
@@ -122,6 +145,21 @@ pub const SG350H: Profile = Profile {
     flash_form: "uboot",
     uboot_target: Some(UbootTarget { label: "mt3", partition: "kernel0", offset: 0, max_bytes: 0x200000, phys: 0x200000 }),
     bootimagenum: Some(BootImageNumSpec { label: "mt7", partition: "others", offset: 0x16, required: 0, phys: 0x4200000, size: 0x600000 }),
+    env_boot: Some(EnvBootSpec {
+        loader_label: "mt7",
+        loader_partition: "others",
+        loader_part_phys: 0x4200000,
+        loader_part_size: 0x600000,
+        loader_offset: 0x100000,
+        loader_max_bytes: 0x100000,
+        env_label: "mt1",
+        env_partition: "boot",
+        env_part_phys: 0x0,
+        env_part_size: 0x200000,
+        env_offset: 0x180000,
+        env_size: 0x80000,
+        bootcmd: "nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000",
+    }),
     // 旧式名字签名（仅兼容展示）
     mtd_signature: &[("boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("kernel1", 0x2000000), ("others", 0x600000), ("GN25L95_datas", 0x100000)],
     // 保留分区 地址+大小 特征：原厂 15 分区 / ZWRT 官方 7 分区 / 自编 9 分区 都一致。
@@ -153,6 +191,7 @@ pub const GENERIC: Profile = Profile {
     flash_form: "unadapted",
     uboot_target: None,
     bootimagenum: None,
+    env_boot: None,
     mtd_signature: &[],
     phys_features: &[],
     kernel_release: "",
@@ -184,6 +223,7 @@ pub const G7615V1: Profile = Profile {
     flash_form: "zte3m",
     uboot_target: None,
     bootimagenum: None,
+    env_boot: None,
     phys_features: &[],
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x300000), ("others", 0x200000), ("parameter tags", 0x400000), ("wlan", 0x400000), ("usercfg", 0x800000), ("framework", 0x1000000), ("framework1", 0x1000000), ("dbus", 0x200000), ("kernel1", 0x3000000), ("kernel2", 0x3000000), ("plugin_data", 0x6800000), ("rootfs1", 0x2420000), ("rootfs2", 0x2ac0000)], // live sysinfo 2026-12-08
     kernel_release: "4.19.136", // live sysinfo 2026-12-08 (was 4.19.135)
@@ -214,6 +254,7 @@ pub const SKD848: Profile = Profile {
     flash_form: "standard",
     uboot_target: None,
     bootimagenum: None,
+    env_boot: None,
     phys_features: &[],
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp", 0x200000), ("osgi", 0x1e00000), ("plugin_data", 0x6000000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("awifi", 0x400000)],
     kernel_release: "4.19.135",
