@@ -282,7 +282,8 @@ impl Telnet {
         }
         let out = self.read_until(&["# ", "/ #", "~ #", "$ ", "~ $", "> ", "#", "$"], 8000)?;
         transcript.push_str(&out);
-        if out.to_lowercase().contains("incorrect") || out.to_lowercase().contains("denied") {
+        let low = out.to_lowercase();
+        if low.contains("incorrect") || low.contains("login failed") || low.contains("authentication failure") || low.contains("access denied") {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Telnet 登录失败（用户名或密码错误）"));
         }
         Ok(transcript)
@@ -309,7 +310,8 @@ impl Telnet {
         }
         let out = self.read_until(&["# ", "~ #", "/ #", "#", "$ ", "~ $", "$"], 8000)?;
         let tail = format!("{p}{out}");
-        if out.to_lowercase().contains("incorrect") || out.to_lowercase().contains("denied") || out.to_lowercase().contains("fail") {
+        let low = out.to_lowercase();
+        if low.contains("incorrect") || low.contains("authentication failure") || low.contains("access denied") || low.contains("su:") {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("su 提权失败: {}", tail.trim())));
         }
         let is_root = out.trim_end().ends_with('#');
