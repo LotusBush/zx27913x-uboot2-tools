@@ -281,12 +281,46 @@ impl Telnet {
         } else {
             return Ok(transcript);
         }
-        let out = self.read_until(&["# ", "/ #", "$ ", "~ #", "> "], 8000)?;
+        let out = self.read_until(&["# ", "/ #", "~ #", "$ ", "~ $", "> ", "#", "$"], 8000)?;
         transcript.push_str(&out);
         if out.to_lowercase().contains("incorrect") || out.to_lowercase().contains("denied") {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Telnet 登录失败（用户名或密码错误）"));
         }
         Ok(transcript)
+    }
+
+    fn prompt_is_root(&self) -> bool {
+        let t = String::from_utf8_lossy(&self.buf);
+        t.trim_end().ends_with('#')
+    }
+
+    fn last_prompt_text(&self) -> String {
+        let t = String::from_utf8_lossy(&self.buf).to_string();
+        t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string()
+    }
+
+    /// ZTE third-party units log in as a non-root admin shell (`~ $`); root is
+    /// reached with `su` using the per-model fixed privilege password.
+    fn escalate(&mut self, pass: &str, log: &dyn Fn(&str)) -> io::Result<()> {
+        log(&format!("当前为非特权模式（提示符 {}），尝试 su 提权 ...", self.last_prompt_text()));
+        self.write_line("su")?;
+        let p = self.read_until(&["assword:", "# ", "~ #", "/ #", "$ ", "~ $", "#", "$"], 4000)?;
+        if p.to_lowercase().contains("assword") {
+            self.write_line(pass)?;
+        }
+        let out = self.read_until(&["# ", "~ #", "/ #", "#", "$ ", "~ $", "$"], 8000)?;
+        let tail = format!("{p}{out}");
+        if out.to_lowercase().contains("incorrect") || out.to_lowercase().contains("denied") || out.to_lowercase().contains("fail") {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("su 提权失败: {}", tail.trim())));
+        }
+        let is_root = out.trim_end().ends_with('#');
+        let cur = out.trim().lines().last().unwrap_or("").trim().to_string();
+        if is_root {
+            log(&format!("提权成功，进入特权模式（提示符 {}）", cur));
+            Ok(())
+        } else {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("su 提权后仍未进入特权模式（提示符 {}），收到: {}", cur, tail.trim())))
+        }
     }
 
     fn exec(&mut self, cmd: &str, timeout_ms: u64) -> io::Result<(String, i32)> {
@@ -325,7 +359,7 @@ impl Telnet {
             None => upto,
         };
         // consume rest of done line and shell prompt
-        let _ = self.read_until(&["# ", "/ #", "$ ", "~ #", "> "], 8000);
+        let _ = self.read_until(&["# ", "/ #", "~ #", "$ ", "~ $", "> ", "#", "$"], 8000);
         Ok((body, rc))
     }
 }
@@ -445,8 +479,9 @@ fn run_flash(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str) -> io::Res
 
     let mut tn = Telnet::connect(ip, port).map_err(|e| io::Error::new(e.kind(), format!("连接 Telnet 失败: {e}")))?;
     log("[1/5] 已连接 Telnet，登录 ...");
-    tn.login(user, pass)?;
-    log("登录成功。");
+    let login_txt = tn.login(user, pass)?;
+    let root_now = tn.prompt_is_root() || login_txt.trim_end().ends_with('#');
+    log(if root_now { "登录成功，已是特权模式（root）。" } else { "登录成功，当前为非特权模式（普通用户）。" });
 
     log("[2/5] 读取设备信息并判断机型 ...");
     let probe_cmd = "cat /proc/mtd; echo ===CMD===; cat /proc/cmdline 2>/dev/null; echo ===MODEL===; cat /sys/firmware/devicetree/base/model 2>/dev/null; cat /tmp/sysinfo/model 2>/dev/null; echo; uname -a";
@@ -460,6 +495,17 @@ fn run_flash(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str) -> io::Res
         io::Error::new(io::ErrorKind::InvalidInput, "自动识别机型失败（未匹配到已支持的 SG350H / G7615V1）")
     })?;
     log(&format!("识别机型: {model_name} → profile {profile}"));
+    if !root_now {
+        // Per-model fixed privilege password (ZTE third-party default shell).
+        let priv_pass = match profile {
+            "sg350h" => "aDm8H%MdA",
+            _ => "",
+        };
+        if priv_pass.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("机型 {model_name} 没有登记特权密码，无法提权")));
+        }
+        tn.escalate(priv_pass, &log)?;
+    }
     let loader = match profile {
         "sg350h" => find_file(&dir, &["sg350h_loader_env.bin", "sg350h_loader_slot.bin", "sg350h_loader.bin", "loader.uImage"]),
         "g7615v1" => find_file(&dir, &["g7615_loader.uImage", "g7615_loader.bin", "g7615_loader_env.bin", "loader.uImage"]),

@@ -143,6 +143,7 @@ docs/             早期调研/架构文档（历史取证）
 仓库 `win-helper/` 是一个 Windows 单文件 GUI 工具（Rust + 原生 Win32，无第三方依赖，x86_64 exe 约 321 KB）：
 
 - 界面：IP / 端口 / 用户名 / 密码 输入框，状态窗口实时打印步骤与设备信息，按钮「一键刷入zx27913x-uboot2引导」。
+- 登录后自动判断是否特权模式（提示符 `#` 为 root，`$` 为普通用户）：非特权时先读取设备信息判断机型，再按机型用固定特权密码 `su` 提权（SG350H：`aDm8H%MdA`）后再继续刷入。
 - 原理：Telnet 登录设备 Linux → 读取 `/proc/mtd`、`/proc/cmdline`、device-tree model 自动判断机型 → 取同目录对应机型 loader 固件 → 注入 1.5 KB 接收器 `zx_recv`（printf 注入）→ 电脑出站 TCP 18089 推送 `zx27913x-uboot-tools`（aarch64 静态）和 loader（带 CRC32 校验）→ 执行 `zx27913x-uboot-tools flash-uboot --profile <机型> --image /tmp/zxloader --confirm FLASH` → 读回校验 → 自动重启。
 - 同目录文件：`zx27913x-uboot2-helper.exe`、`zx27913x-uboot-tools`、对应机型 loader（SG350H：`sg350h_loader_env.bin`；kernel 槽自用可选 `sg350h_loader_slot.bin`）。
 - 目前支持 SG350H（ZX279133）；G7615V1 等机型需在 Linux 工具 profiles 中补 `uboot_target` 后自动复用。
@@ -158,6 +159,7 @@ zx27913x-uboot-tools flash-uboot --profile sg350h --image <loader> --confirm FLA
 
 ## 版本
 
+- **v1.2.1**（2026-12-23）：Windows 助手支持非特权 Telnet 会话（`~ $`）：自动读取设备信息判断机型后按机型固定特权密码 `su` 提权（SG350H `aDm8H%MdA`）；修正提示符匹配（`~ $`/`~ #` 无尾随空格）与提权后提示符判定。
 - **v1.2.0**（2026-12-23）：新增 Windows Telnet 一键刷机助手（`zx27913x-uboot2-helper.exe`，单文件 GUI，原生 Win32 无依赖）；Linux 工具新增 `flash-uboot` 非交互子命令（复用 kernel 槽 / env 引导双模式自动判断），供 Windows 助手 Telnet 推送后执行。
 - **v1.1.0**（2026-12-23）：SG350H 双引导模式自动识别刷入。镜像头为 ZTE slot → 原 kernel 槽流程（BootImageNum 归零 + 写 0x200000）；非 ZTE slot（U-Boot legacy uImage）→ 新增 env 引导模式流程（写 others 0x4300000 1 MiB + 改写 mtd1 env bootcmd 并 CRC 读回校验）。
 - **v1.0.0**（2026-12-19）：SG350H 原厂固件实测通过；物理地址+大小机型识别；统一 `sg350h` profile（原厂 / ZWRT 官方 / 自编 ZWRT 布局通用）；BootImageNum 自动原地归零；启动不设门控、未适配机型仍可备份。
