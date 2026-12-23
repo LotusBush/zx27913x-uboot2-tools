@@ -223,6 +223,14 @@ fn bootimage_status_text(spec: &BootImageNumSpec) -> String {
 }
 
 fn flash_hint(p: &Profile) -> String {
+    if let Some(spec) = env_tmpl_install::get(p.id) {
+        return format!(
+            "<p class=\"hint\">env 模板引导模式：只需上传对应机型的 loader（legacy uImage）。loader 写入 <b>{}</b>（{}）offset 0x{:x}（物理 0x{:x} 起 {}，0xFF 补齐）；同时把 <b>{}</b>（{}）的 env 块（offset 0x{:x}，{}）整块写成内嵌明文模板（头 4 字节整块 CRC32，读回校验 CRC 与 bootcmd）。</p><p class=\"hint\">模板 bootcmd：<code>{}</code></p>",
+            spec.loader_label, spec.loader_partition, spec.loader_offset, spec.loader_part_phys + spec.loader_offset,
+            human(spec.loader_slot_len), spec.env_label, spec.env_partition, spec.env_offset, human(spec.env_size),
+            spec.bootcmd
+        );
+    }
     if p.flash_form == "unadapted" {
         return "<p class=\"bad\" style=\"font-size:14px\">当前机型尚未适配：无法在此刷写 U-Boot。备份功能可正常使用（逐分区下载）；适配后按机型决定 U-Boot 写入位置。</p>".to_string();
     }
@@ -252,6 +260,14 @@ fn flash_hint(p: &Profile) -> String {
 
 fn flash_form_html(ctx: &Ctx) -> String {
     let p = ctx.profile;
+    if let Some(spec) = env_tmpl_install::get(p.id) {
+        return format!(
+            "<div class=\"row\"><div><label>U-Boot loader 镜像（{}，legacy uImage，≤ {}）</label><input type=\"file\" id=\"uboot.bin\" data-upload=\"uboot.bin\"><p class=\"hint\">写入 {}（{}）offset 0x{:x}（物理 0x{:x}，{}）+ {}（{}）env 块 offset 0x{:x} 整块模板；逐块读回校验。</p></div></div>",
+            spec.loader_partition, human(spec.loader_image_max),
+            spec.loader_label, spec.loader_partition, spec.loader_offset, spec.loader_part_phys + spec.loader_offset,
+            human(spec.loader_slot_len), spec.env_label, spec.env_partition, spec.env_offset
+        );
+    }
     if p.flash_form == "unadapted" {
         return "<p class=\"bad\" style=\"font-size:14px\">机型未适配，无法刷写 U-Boot；备份可以使用。</p>".to_string();
     }
@@ -441,6 +457,12 @@ fn do_flash(ctx: &Ctx, query: &str, log: &Log) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "当前机型未适配，无法刷写 U-Boot（备份可用）"));
     }
     ops::check_kernel(ctx.profile, true)?;
+    if let Some(spec) = env_tmpl_install::get(ctx.profile.id) {
+        let uimg = std::fs::read(stage_path(ctx, "uboot.bin"))
+            .map_err(|_| io::Error::new(io::ErrorKind::NotFound, "请先上传 U-Boot loader 镜像"))?;
+        let _ = query;
+        return do_flash_env_template(spec, &uimg, log);
+    }
     if ctx.profile.uboot_target.is_some() {
         let _ = query;
         return do_flash_uboot_target(ctx, log);
@@ -964,6 +986,18 @@ mod tests {
         let txt = String::from_utf8_lossy(&env[4..]);
         assert!(txt.contains(&format!("bootcmd={}", s.bootcmd)));
         assert!(s.bootcmd.contains("0x320000") && s.bootcmd.contains("0xaa800"));
+    }
+
+    #[test]
+    fn g7615_web_form_is_single_loader_upload() {
+        let p = crate::profiles::get("g7615v1").unwrap();
+        let ctx = Ctx { profile: p, staging: "/tmp/x".into(), header: String::new() };
+        let form = flash_form_html(&ctx);
+        assert!(form.contains("data-upload=\"uboot.bin\""), "form={form}");
+        assert!(!form.contains("stage2.bin") && !form.contains("slot0.bin"), "form={form}");
+        let hint = flash_hint(p);
+        assert!(hint.contains("0x320000"), "hint={hint}");
+        assert!(hint.contains("0x280000"), "hint={hint}");
     }
 
     #[test]
