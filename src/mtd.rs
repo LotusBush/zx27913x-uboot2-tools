@@ -68,7 +68,9 @@ pub fn flags(index: u32) -> Option<u32> {
 pub struct Mtd {
     pub partition: Partition,
     raw: File,
-    block: File,
+    /// Block node is optional: some vendor kernels reject O_RDWR on /dev/mtdblockN
+    /// with EPERM while the char node is writable; then all I/O goes through `raw`.
+    block: Option<File>,
     pub size: u64,
     pub erase_size: u64,
     pub write_size: u64,
@@ -142,8 +144,21 @@ impl Mtd {
         let block_path = find_block_node(index).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("no block node for mtd{index} (checked /dev/mtdblock{index}, /dev/mtd/block{index})"))
         })?;
-        let raw = OpenOptions::new().read(true).write(true).open(&char_path)?;
-        let block = OpenOptions::new().read(true).write(true).open(&block_path)?;
+        let raw = OpenOptions::new().read(true).write(true).open(&char_path).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("打开 {char_path}（mtd{index} {}）读写失败: {e}（flags=0x{:x}）", partition.name, flags(index).unwrap_or(0)),
+            )
+        })?;
+        let block = match OpenOptions::new().read(true).write(true).open(&block_path) {
+            Ok(f) => Some(f),
+            // 回退：部分厂商内核 /dev/mtdblockN 拒绝 O_RDWR（EPERM），但字符设备可写，
+            // 用字符设备做 pwrite/pread 即可（与 nandwrite 相同路径）。
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(libc::EPERM) => None,
+            Err(e) => {
+                return Err(io::Error::new(e.kind(), format!("打开 {block_path}（mtd{index} {}）读写失败: {e}", partition.name)));
+            }
+        };
         let size = sysfs_number(index, "size").unwrap_or(partition.size);
         let erase_size = sysfs_number(index, "erasesize").unwrap_or(partition.erase_size);
         let write_size = sysfs_number(index, "writesize").unwrap_or(2048);
@@ -152,7 +167,34 @@ impl Mtd {
     }
 
     pub fn block_fd(&self) -> &File {
-        &self.block
+        self.block.as_ref().unwrap_or(&self.raw)
+    }
+
+    /// Prefer block node reads; fall back to char node (mtdchar pread works).
+    pub fn read_at_io(&self, buf: &mut [u8], off: u64) -> io::Result<usize> {
+        match &self.block {
+            Some(b) => b.read_at(buf, off),
+            None => self.raw.read_at(buf, off),
+        }
+    }
+
+    /// Prefer block node writes; fall back to char node (mtdchar write / lseek+write).
+    pub fn write_at_io(&self, buf: &[u8], off: u64) -> io::Result<usize> {
+        match &self.block {
+            Some(b) => b.write_at(buf, off),
+            None => match self.raw.write_at(buf, off) {
+                Ok(n) => Ok(n),
+                Err(e) => {
+                    // 有些内核 mtdchar 无 pwrite，退回 lseek + write
+                    let rc = unsafe { libc::lseek(self.raw.as_raw_fd(), off as libc::off_t, libc::SEEK_SET) };
+                    if rc < 0 {
+                        return Err(e);
+                    }
+                    use std::io::Write;
+                    (&self.raw).write(buf)
+                }
+            },
+        }
     }
 
     pub fn erase_size(&self) -> usize {
@@ -178,19 +220,23 @@ impl Mtd {
     pub fn write_eraseblock_verified(&self, offset: u64, data: &[u8]) -> io::Result<()> {
         let es = self.erase_size();
         assert_eq!(data.len(), es, "write buffer must be exactly one eraseblock");
-        self.erase(offset, es as u64)?;
+        self.erase(offset, es as u64).map_err(|e| {
+            io::Error::new(e.kind(), format!("MEMERASE 0x{:x}+0x{:x} (mtd{}) 失败: {e}", offset, es, self.partition.index))
+        })?;
         let mut written = 0usize;
         while written < es {
-            let n = self.block.write_at(&data[written..], offset + written as u64)?;
+            let n = self.write_at_io(&data[written..], offset + written as u64).map_err(|e| {
+                io::Error::new(e.kind(), format!("写 0x{:x} (mtd{} {} 节点) 失败: {e}", offset + written as u64, self.partition.index, if self.block.is_some() { "block" } else { "char" }))
+            })?;
             if n == 0 {
-                return Err(io::Error::new(io::ErrorKind::WriteZero, "pwrite returned 0"));
+                return Err(io::Error::new(io::ErrorKind::WriteZero, "write returned 0"));
             }
             written += n;
         }
         let mut back = vec![0u8; es];
         let mut read = 0usize;
         while read < es {
-            let n = self.block.read_at(&mut back[read..], offset + read as u64)?;
+            let n = self.read_at_io(&mut back[read..], offset + read as u64)?;
             if n == 0 {
                 break;
             }
@@ -216,7 +262,7 @@ impl Mtd {
             let want = std::cmp::min(es as u64, len - done) as usize;
             let mut read = 0usize;
             while read < want {
-                let n = self.block.read_at(&mut buf[read..want], offset + done + read as u64)?;
+                let n = self.block_fd().read_at(&mut buf[read..want], offset + done + read as u64)?;
                 if n == 0 {
                     break;
                 }
@@ -236,7 +282,7 @@ impl Mtd {
         let mut buf = vec![0u8; len];
         let mut done = 0usize;
         while done < len {
-            let n = self.block.read_at(&mut buf[done..], offset + done as u64)?;
+            let n = self.read_at_io(&mut buf[done..], offset + done as u64)?;
             if n == 0 {
                 break;
             }

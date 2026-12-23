@@ -810,6 +810,29 @@ pub fn flash_uboot_cli(profile: &'static Profile, image_path: &str, confirm: &st
     Ok(log.take())
 }
 
+/// 定位物理区间所在分区并读写打开；若该分区只读（EPERM），退回 mtd0 whole 用绝对物理偏移写。
+fn open_phys_rw(phys: u64, size: u64, in_part_off: u64, label: &str, log: &Log) -> io::Result<(Mtd, u64)> {
+    let part = find_phys_part_exact(phys, size)?;
+    match open_mtd_rw(&part, label) {
+        Ok(m) => Ok((m, in_part_off)),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            let parts = mtd::discover()?;
+            let whole = parts
+                .iter()
+                .find(|p| p.offset == Some(0) && p.size >= phys + size)
+                .cloned()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{label}（{}）只读且找不到可用 mtd0 whole: {e}", part.name)))?;
+            log.push(&format!(
+                "{label}（{}）分区只读（{e}），改用 mtd0（{}）绝对地址 0x{:x} 写入",
+                part.name, whole.name, phys + in_part_off
+            ));
+            let m = open_mtd_rw(&whole, "mtd0 whole")?;
+            Ok((m, phys + in_part_off))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// 独立机型表：整块写 env 模板 + 写 loader 槽（G7615V1 等）。
 /// 原厂 U-Boot 读明文 env 的 bootcmd 决定从 loader 槽加载；loader 启动后会把同一模板写回 env。
 fn do_flash_env_template(spec: &EnvTemplateInstall, uimg: &[u8], log: &Log) -> io::Result<()> {
@@ -844,24 +867,24 @@ fn do_flash_env_template(spec: &EnvTemplateInstall, uimg: &[u8], log: &Log) -> i
     ));
     log.push(&format!("env bootcmd: {}", spec.bootcmd));
 
-    let opart = find_phys_part_exact(spec.loader_part_phys, spec.loader_part_size)?;
-    let omtd = open_mtd_rw(&opart, spec.loader_label)?;
+    let (omtd, o_off) = open_phys_rw(spec.loader_part_phys, spec.loader_part_size, spec.loader_offset, spec.loader_label, log)?;
     let mut buf = vec![0xFFu8; spec.loader_slot_len as usize];
     buf[..uimg.len()].copy_from_slice(uimg);
-    ops::write_region(&omtd, spec.loader_offset, spec.loader_slot_len, &buf)?;
+    ops::write_region(&omtd, o_off, spec.loader_slot_len, &buf)
+        .map_err(|e| io::Error::new(e.kind(), format!("写 loader 到 {}（{}）失败: {e}", spec.loader_label, spec.loader_partition)))?;
     log.push(&format!(
         "loader 已写入 {}（{}）offset 0x{:x}，{} 字节（0xFF 补齐到 {}），逐块读回校验通过",
         spec.loader_label,
         spec.loader_partition,
-        spec.loader_offset,
+        o_off,
         uimg.len(),
         human(spec.loader_slot_len)
     ));
 
-    let epart = find_phys_part_exact(spec.env_part_phys, spec.env_part_size)?;
-    let emtd = open_mtd_rw(&epart, spec.env_label)?;
-    ops::write_region(&emtd, spec.env_offset, spec.env_size, &env)?;
-    let back = emtd.read(spec.env_offset, spec.env_size as usize)?;
+    let (emtd, e_off) = open_phys_rw(spec.env_part_phys, spec.env_part_size, spec.env_offset, spec.env_label, log)?;
+    ops::write_region(&emtd, e_off, spec.env_size, &env)
+        .map_err(|e| io::Error::new(e.kind(), format!("写 env 模板到 {}（{}）失败: {e}", spec.env_label, spec.env_partition)))?;
+    let back = emtd.read(e_off, spec.env_size as usize)?;
     if back.len() != spec.env_size as usize {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "env 区读回不完整"));
     }
@@ -874,7 +897,7 @@ fn do_flash_env_template(spec: &EnvTemplateInstall, uimg: &[u8], log: &Log) -> i
     }
     log.push(&format!(
         "env 模板已写入 {}（{}）offset 0x{:x}，{} 字节，CRC 与 bootcmd 读回校验通过",
-        spec.env_label, spec.env_partition, spec.env_offset, spec.env_size
+        spec.env_label, spec.env_partition, e_off, spec.env_size
     ));
     log.push("刷写完成；重启后由 env bootcmd 引导 loader 槽内的 loader。");
     Ok(())
