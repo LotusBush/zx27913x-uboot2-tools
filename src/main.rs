@@ -150,8 +150,17 @@ fn cmd_stream_out(args: &Args) -> io::Result<()> {
     let port: u16 = if args.port == 0 { 18090 } else { args.port as u16 };
     let listener = std::net::TcpListener::bind(("0.0.0.0", port))?;
     let (mut sock, _peer) = listener.accept()?;
+    // 大发送缓冲 + 大块读写，避免慢链路/高延迟下被小窗口卡住吞吐
+    let snd: libc::c_int = 4 * 1024 * 1024;
+    let nodelay: libc::c_int = 1;
+    unsafe {
+        use std::os::unix::io::AsRawFd;
+        let fd = sock.as_raw_fd();
+        libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_SNDBUF, &snd as *const _ as *const libc::c_void, std::mem::size_of::<libc::c_int>() as libc::socklen_t);
+        libc::setsockopt(fd, libc::IPPROTO_TCP, libc::TCP_NODELAY, &nodelay as *const _ as *const libc::c_void, std::mem::size_of::<libc::c_int>() as libc::socklen_t);
+    }
     let mut f = std::fs::File::open(&args.file)?;
-    let mut buf = vec![0u8; 128 * 1024];
+    let mut buf = vec![0u8; 1024 * 1024];
     loop {
         let n = f.read(&mut buf)?;
         if n == 0 { break; }

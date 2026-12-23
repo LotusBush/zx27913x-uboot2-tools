@@ -553,6 +553,23 @@ fn backup_dir_for(exe_dir: &PathBuf, model: &WinModel) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
+#[cfg(windows)]
+fn tune_recv_buf(s: &TcpStream) {
+    // Winsock 默认接收缓冲偏小；尽量放大以提升大分区回传吞吐（失败忽略）
+    use std::os::windows::io::AsRawSocket;
+    extern "system" {
+        fn setsockopt(s: usize, level: i32, optname: i32, optval: *const i8, optlen: i32) -> i32;
+    }
+    const SOL_SOCKET: i32 = 0xffff;
+    const SO_RCVBUF: i32 = 0x1002;
+    let sz: i32 = 4 * 1024 * 1024;
+    unsafe {
+        setsockopt(s.as_raw_socket() as usize, SOL_SOCKET, SO_RCVBUF, &sz as *const i32 as *const i8, std::mem::size_of::<i32>() as i32);
+    }
+}
+#[cfg(not(windows))]
+fn tune_recv_buf(_s: &TcpStream) {}
+
 fn do_backup_all(
     tn: &mut Telnet,
     ip: &str,
@@ -566,10 +583,14 @@ fn do_backup_all(
     inject_receiver(tn, log)?;
     push_file(tn, ip, "zxtools", tools_data, log)?;
     let mut manifest = String::new();
+    let total_all: u64 = parts.iter().map(|(_, _, s)| *s).sum();
+    let t_all = std::time::Instant::now();
+    log(&format!("共 {} 个分区，合计 {:.1} MiB，开始下载 ...", parts.len(), total_all as f64 / 1048576.0));
     for (idx, name, size) in parts {
         let safe = name.replace(' ', "_");
         let fname = format!("mtd{idx}-{safe}.bin");
         log(&format!("下载 mtd{idx} {name}（{} 字节）-> {fname} ...", size));
+        let t0 = std::time::Instant::now();
         let _ = tn.exec(&format!("killall zxtools 2>/dev/null || true; ( /tmp/zxtools stream-out --port 18090 --file /dev/mtdblock{idx} </dev/null >/dev/null 2>&1 & )"), 8000);
         let mut stream = None;
         for _ in 0..50 {
@@ -578,8 +599,9 @@ fn do_backup_all(
         }
         let mut stream = stream.ok_or_else(|| io::Error::new(io::ErrorKind::Other, format!("连接下载端口失败 mtd{idx}")))?;
         stream.set_read_timeout(Some(Duration::from_secs(120)))?;
+        tune_recv_buf(&stream);
         let mut f = BufWriter::new(File::create(dir.join(&fname))?);
-        let mut buf = vec![0u8; 256 * 1024];
+        let mut buf = vec![0u8; 1024 * 1024];
         let mut total = 0u64;
         loop {
             let n = stream.read(&mut buf)?;
@@ -591,7 +613,8 @@ fn do_backup_all(
         if total != *size {
             return Err(io::Error::new(io::ErrorKind::InvalidData, format!("mtd{idx} 备份大小不符：收到 {total}，分区 {size}")));
         }
-        log(&format!("  [OK] {fname} ({total} 字节)"));
+        let dt = t0.elapsed().as_secs_f64().max(0.001);
+        log(&format!("  [OK] {fname} ({total} 字节, {:.1} MB/s, {:.1}s)", total as f64 / 1048576.0 / dt, dt));
         manifest.push_str(&format!("{fname}  {size}\n"));
     }
     std::fs::write(dir.join("backup.txt"), format!("backup {}\n{}", local_stamp(), manifest))?;
@@ -600,7 +623,8 @@ fn do_backup_all(
     } else {
         let _ = tn.exec("killall zxtools 2>/dev/null || true", 8000);
     }
-    log(&format!("[备份完成] 所有分区已保存到 {}", dir.display()));
+    let dt_all = t_all.elapsed().as_secs_f64().max(0.001);
+    log(&format!("[备份完成] 所有分区已保存到 {}（{:.1} MiB, 平均 {:.1} MB/s, {:.1}s）", dir.display(), total_all as f64 / 1048576.0, total_all as f64 / 1048576.0 / dt_all, dt_all));
     Ok(())
 }
 
