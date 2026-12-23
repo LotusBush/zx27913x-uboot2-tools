@@ -490,24 +490,57 @@ fn parse_mtd(output: &str) -> Vec<(u32, String, u64)> {
     v
 }
 
-fn detect_model(probe: &str, parts: &[(u32, String, u64)]) -> Option<(&'static str, &'static str)> {
+/// Per-model table for the Windows helper.  ADDING A MODEL = append one entry
+/// (+ its detect fn) below; never edit an existing entry or add model-name
+/// branching in the shared workflow.
+struct WinModel {
+    profile: &'static str,
+    title: &'static str,
+    /// ZTE third-party fixed `su` privilege password for this model.
+    priv_pass: &'static str,
+    /// Loader filename candidates in the exe directory, in priority order.
+    loader_files: &'static [&'static str],
+    detect: fn(&str, &[(u32, String, u64)]) -> bool,
+}
+
+fn detect_sg350h(_probe: &str, parts: &[(u32, String, u64)]) -> bool {
+    let has = |name: &str, size: u64| parts.iter().any(|(_, n, s)| n == name && *s == size);
+    has("GN25L95_datas", 0x100000) && has("others", 0x600000)
+        && has("parameter tags", 0x400000)
+        && (has("kernel0", 0x2000000) || has("loader", 0x200000)
+            || has("ubiconcat0", 0x1e00000) || has("ubiconcat0", 0x1c00000))
+}
+
+fn detect_g7615v1(probe: &str, parts: &[(u32, String, u64)]) -> bool {
     let has = |name: &str, size: u64| parts.iter().any(|(_, n, s)| n == name && *s == size);
     let low = probe.to_lowercase();
-    if has("GN25L95_datas", 0x100000) && has("others", 0x600000)
-        && has("parameter tags", 0x400000)
-        && (has("kernel0", 0x2000000) || has("loader", 0x200000) || has("ubiconcat0", 0x1e00000) || has("ubiconcat0", 0x1c00000))
-    {
-        return Some(("sg350h", "SG350H (ZX279133)"));
-    }
-    if (has("u-boot", 0x300000) && (has("kernel1", 0x3000000) || has("rootfs1", 0x2420000)))
+    (has("u-boot", 0x300000) && (has("kernel1", 0x3000000) || has("rootfs1", 0x2420000)))
         || (low.contains("g7615") && has("dbus", 0x200000))
-    {
-        return Some(("g7615v1", "G7615V1 (ZX279132)"));
-    }
-    if low.contains("sg350h") || low.contains("zte 133") {
-        return Some(("sg350h", "SG350H (ZX279133)"));
-    }
-    None
+}
+
+const MODELS: &[WinModel] = &[
+    WinModel {
+        profile: "sg350h",
+        title: "SG350H (ZX279133)",
+        priv_pass: "aDm8H%MdA",
+        loader_files: &["sg350h_loader_env.bin", "sg350h_loader_slot.bin", "sg350h_loader.bin", "loader.uImage"],
+        detect: detect_sg350h,
+    },
+    WinModel {
+        profile: "g7615v1",
+        title: "G7615V1 (ZX279132)",
+        priv_pass: "",
+        loader_files: &["g7615_loader.uImage", "g7615_loader.bin", "g7615_loader_env.bin", "loader.uImage"],
+        detect: detect_g7615v1,
+    },
+];
+
+fn detect_model(probe: &str, parts: &[(u32, String, u64)]) -> Option<&'static WinModel> {
+    MODELS.iter().find(|m| (m.detect)(probe, parts))
+}
+
+fn model_names() -> String {
+    MODELS.iter().map(|m| m.profile).collect::<Vec<_>>().join(" / ")
 }
 
 fn backup_dir_for(exe_dir: &PathBuf) -> io::Result<PathBuf> {
@@ -586,16 +619,15 @@ fn run_backup(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str) -> io::Re
         let t = l.trim_end();
         if !t.is_empty() { log(&format!("  {t}")); }
     }
-    let (profile, model_name) = detect_model(&probe, &parts).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "自动识别机型失败（未匹配到已支持的 SG350H / G7615V1）")
+    let model = detect_model(&probe, &parts).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, format!("自动识别机型失败（已支持：{}）", model_names()))
     })?;
-    log(&format!("识别机型: {model_name} → profile {profile}"));
+    log(&format!("识别机型: {} → profile {}", model.title, model.profile));
     if !root_now {
-        let priv_pass = match profile { "sg350h" => "aDm8H%MdA", _ => "" };
-        if priv_pass.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("机型 {model_name} 没有登记特权密码，无法提权")));
+        if model.priv_pass.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("机型 {} 没有登记特权密码，无法提权", model.title)));
         }
-        tn.escalate(priv_pass, &log)?;
+        tn.escalate(model.priv_pass, &log)?;
     }
     log("[3/4] 准备接收器 ...");
     log("[4/4] 下载全部分区 ...");
@@ -630,26 +662,20 @@ fn run_flash(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str, do_backup:
         let t = l.trim_end();
         if !t.is_empty() { log(&format!("  {t}")); }
     }
-    let (profile, model_name) = detect_model(&probe, &parts).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "自动识别机型失败（未匹配到已支持的 SG350H / G7615V1）")
+    let model = detect_model(&probe, &parts).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, format!("自动识别机型失败（已支持：{}）", model_names()))
     })?;
+    let profile = model.profile;
+    let model_name = model.title;
     log(&format!("识别机型: {model_name} → profile {profile}"));
     if !root_now {
-        // Per-model fixed privilege password (ZTE third-party default shell).
-        let priv_pass = match profile {
-            "sg350h" => "aDm8H%MdA",
-            _ => "",
-        };
-        if priv_pass.is_empty() {
+        if model.priv_pass.is_empty() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("机型 {model_name} 没有登记特权密码，无法提权")));
         }
-        tn.escalate(priv_pass, &log)?;
+        tn.escalate(model.priv_pass, &log)?;
     }
-    let loader = match profile {
-        "sg350h" => find_file(&dir, &["sg350h_loader_env.bin", "sg350h_loader_slot.bin", "sg350h_loader.bin", "loader.uImage"]),
-        "g7615v1" => find_file(&dir, &["g7615_loader.uImage", "g7615_loader.bin", "g7615_loader_env.bin", "loader.uImage"]),
-        _ => None,
-    }.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("同目录缺少 {model_name} 的 zx27913x-uboot2 loader 固件（如 sg350h_loader_env.bin）")))?;
+    let loader = find_file(&dir, model.loader_files)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("同目录缺少 {model_name} 的 zx27913x-uboot2 loader 固件（候选：{}）", model.loader_files.join(", "))))?;
     log(&format!("loader 固件: {}", loader.display()));
     let loader_data = std::fs::read(&loader)?;
     let tools_data = std::fs::read(&tools)?;

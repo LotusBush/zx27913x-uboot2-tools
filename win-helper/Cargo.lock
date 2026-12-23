@@ -4,4 +4,4 @@ version = 4
 
 [[package]]
 name = "zx27913x-uboot2-win-helper"
-version = "1.1.0"
+version = "1.1.1"

@@ -846,6 +846,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sg350h_profile_contract_is_stable() {
+        // Regression guard: adding new models must never alter the verified
+        // SG350H constants (target offsets / env layout / bootcmd / BootImageNum).
+        let p = crate::profiles::get("sg350h").unwrap();
+        let t = p.uboot_target.unwrap();
+        assert_eq!(t.phys, 0x200000);
+        assert_eq!(t.offset, 0);
+        assert_eq!(t.max_bytes, 0x200000);
+        let b = p.bootimagenum.unwrap();
+        assert_eq!(b.offset, 0x16);
+        assert_eq!(b.required, 0);
+        assert_eq!((b.phys, b.size), (0x4200000, 0x600000));
+        let e = p.env_boot.unwrap();
+        assert_eq!((e.loader_part_phys, e.loader_part_size), (0x4200000, 0x600000));
+        assert_eq!((e.loader_offset, e.loader_max_bytes), (0x100000, 0x100000));
+        assert_eq!((e.env_part_phys, e.env_part_size), (0x0, 0x200000));
+        assert_eq!((e.env_offset, e.env_size), (0x180000, 0x80000));
+        assert_eq!(e.bootcmd, "nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000");
+        assert_eq!(p.phys_features.len(), 5);
+    }
+
+    #[test]
     fn legacy_uimage_validation() {
         let mut img = vec![0u8; 64 + 0x100];
         img[0..4].copy_from_slice(&LEGACY_UIMAGE_MAGIC);

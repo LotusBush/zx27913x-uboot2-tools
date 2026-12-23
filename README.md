@@ -157,8 +157,11 @@ zx27913x-uboot-tools flash-uboot --profile sg350h --image <loader> --confirm FLA
 
 按镜像头自动判断：ZTE slot 头 → kernel 槽模式（BootImageNum 归零 + 写 0x200000）；legacy uImage → env 引导模式（写 others 0x4300000 + 改 mtd1 env bootcmd + CRC 读回校验）。
 
+详见 [docs/ADDING-MODEL.md](docs/ADDING-MODEL.md)：新增机型只追加独立机型表数据，禁止修改旧机型分支/常量；含回归门槛。
+
 ## 版本
 
+- **v1.3.1**（2026-12-23）：规范化多机型隔离——Windows 助手改为 `MODELS` 独立机型表（profile/标题/特权密码/loader 候选/专属 detect 函数），公共流程零机型分支；新增 `docs/ADDING-MODEL.md` SOP；新增 SG350H profile 契约回归测试（13 项）。
 - **v1.3.0**（2026-12-23）：Windows 助手新增「一键备份分区」按钮（备份全部 MTD 分区到 exe 同目录 `backup\<时间戳>\`，文件 `mtdN-分区名.bin` + `backup.txt`）；点击「一键刷入」先弹出询问框：是=先备份再刷入，否=直接刷入，取消=停止；Linux 工具新增 `stream-out --port <p> --file <path>` 供设备端流式发送分区。
 - **v1.2.2**（2026-12-23）：修复 Windows 助手登录误判——登录横幅含 `ln: /lib/libjli.so: Permission denied` 时不再被当成认证失败（仅匹配 incorrect / login failed / authentication failure / access denied）；密码框保持明文。
 - **v1.2.1**（2026-12-23）：Windows 助手支持非特权 Telnet 会话（`~ $`）：自动读取设备信息判断机型后按机型固定特权密码 `su` 提权（SG350H `aDm8H%MdA`）；修正提示符匹配（`~ $`/`~ #` 无尾随空格）与提权后提示符判定。
