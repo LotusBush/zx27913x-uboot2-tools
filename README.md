@@ -145,7 +145,7 @@ docs/             早期调研/架构文档（历史取证）
 - 界面：IP / 端口 / 用户名 / 密码 输入框，状态窗口实时打印步骤与设备信息，按钮「一键刷入zx27913x-uboot2引导」。
 - 登录后自动判断是否特权模式（提示符 `#` 为 root，`$` 为普通用户）：非特权时先读取设备信息判断机型，再按机型用固定特权密码 `su` 提权（SG350H：`aDm8H%MdA`）后再继续刷入。
 - 原理：Telnet 登录设备 Linux → 读取 `/proc/mtd`、`/proc/cmdline`、device-tree model 自动判断机型 → 取同目录对应机型 loader 固件 → 注入 1.5 KB 接收器 `zx_recv`（printf 注入）→ 电脑出站 TCP 18089 推送 `zx27913x-uboot-tools`（aarch64 静态）和 loader（带 CRC32 校验）→ 执行 `zx27913x-uboot-tools flash-uboot --profile <机型> --image /tmp/zxloader --confirm FLASH` → 读回校验 → 自动重启。
-- 同目录文件：`zx27913x-uboot2-helper.exe`、`zx27913x-uboot-tools`、对应机型 loader（SG350H：`sg350h_loader_env.bin`；kernel 槽自用可选 `sg350h_loader_slot.bin`）。
+- 同目录文件：`zx27913x-uboot2-helper.exe`、`zx27913x-uboot-tools`，以及**自行获取的对应机型 loader**（工具是通用的，发布包不打包任何机型的 loader；SG350H 的 `sg350h_loader_env.bin` 在 `zx27913x-uboot2` 的发布页，kernel 槽自用可选 `sg350h_loader_slot.bin`）。
 - 目前支持 SG350H（ZX279133）；G7615V1 等机型需在 Linux 工具 profiles 中补 `uboot_target` 后自动复用。
 - 构建（Linux 交叉编译）：`PATH=/home/work/toolchains/mingw64/usr/bin:$PATH CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=/home/work/toolchains/mingw64/usr/bin/x86_64-w64-mingw32-gcc cargo build --release --target x86_64-pc-windows-gnu --manifest-path win-helper/Cargo.toml`。
 
@@ -161,6 +161,7 @@ zx27913x-uboot-tools flash-uboot --profile sg350h --image <loader> --confirm FLA
 
 ## 版本
 
+- **v1.3.4**（2026-12-23）：通用工具发布包不再打包 `sg350h_loader_env.bin`（任何机型的 loader 都不随包分发，用户按机型自行获取并放到程序同目录）。
 - **v1.3.3**（2026-12-23）：备份目录去掉时间戳，直接用设备名（`backup\<profile>\`，如 `backup\sg350h\`），重复备份直接覆盖同名文件。
 - **v1.3.2**（2026-12-23）：修复“先备份再刷入”时备份收尾误删 `/tmp/zxtools` 与 `/tmp/zx_recv` 导致后续上传 loader 卡住/失败；备份后刷入复用已上传工具（keep_tmp），单按钮备份仍清理。
 - **v1.3.1**（2026-12-23）：规范化多机型隔离——Windows 助手改为 `MODELS` 独立机型表（profile/标题/特权密码/loader 候选/专属 detect 函数），公共流程零机型分支；新增 `docs/ADDING-MODEL.md` SOP；新增 SG350H profile 契约回归测试（13 项）。

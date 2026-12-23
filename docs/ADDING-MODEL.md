@@ -59,8 +59,9 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=/home/work/toolchains/mingw64/usr/bin/
 cargo build --release --target x86_64-pc-windows-gnu --manifest-path win-helper/Cargo.toml
 ```
 
-发布包（`zx27913x-uboot2-win-helper.zip`）必须含：`zx27913x-uboot2-helper.exe`、`zx27913x-uboot-tools`、
-各已支持机型的 loader 文件、`使用说明.txt`。
+发布包（`zx27913x-uboot2-win-helper.zip`）是通用工具包，只含：`zx27913x-uboot2-helper.exe`、
+`zx27913x-uboot-tools`、`使用说明.txt`。**不得打包任何机型的 loader 固件**（loader 随各机型自己的
+发布页/仓库分发，用户按机型下载后放进程序同目录；工具按 `loader_files` 自动选取）。
 
 手工回归（只读、不改设备）：在某台旧机型上运行 `zx27913x-uboot-tools sysinfo`，确认仍识别为旧机型、
 分区表/保留特征命中与上一版一致；Windows 助手启动后对旧机型仍显示正确 profile 且 loader 候选未变。
