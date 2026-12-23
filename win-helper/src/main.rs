@@ -555,6 +555,7 @@ fn do_backup_all(
     dir: &PathBuf,
     parts: &[(u32, String, u64)],
     tools_data: &[u8],
+    keep_tmp: bool,
     log: &dyn Fn(&str),
 ) -> io::Result<()> {
     log(&format!("备份目录: {}", dir.display()));
@@ -590,7 +591,11 @@ fn do_backup_all(
         manifest.push_str(&format!("{fname}  {size}\n"));
     }
     std::fs::write(dir.join("backup.txt"), format!("model backup {}\n{}", local_stamp(), manifest))?;
-    let _ = tn.exec("rm -f /tmp/zxtools /tmp/zx_recv /upgtempfile/zx_recv; killall zxtools 2>/dev/null || true", 8000);
+    if !keep_tmp {
+        let _ = tn.exec("rm -f /tmp/zxtools /tmp/zx_recv /upgtempfile/zx_recv; killall zxtools 2>/dev/null || true", 8000);
+    } else {
+        let _ = tn.exec("killall zxtools 2>/dev/null || true", 8000);
+    }
     log(&format!("[备份完成] 所有分区已保存到 {}", dir.display()));
     Ok(())
 }
@@ -632,7 +637,7 @@ fn run_backup(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str) -> io::Re
     log("[3/4] 准备接收器 ...");
     log("[4/4] 下载全部分区 ...");
     let dir = backup_dir_for(&exe_dir)?;
-    do_backup_all(&mut tn, ip, &dir, &parts, &tools_data, &log)?;
+    do_backup_all(&mut tn, ip, &dir, &parts, &tools_data, false, &log)?;
     Ok(())
 }
 
@@ -683,7 +688,8 @@ fn run_flash(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str, do_backup:
     if do_backup {
         log("[3/5] 先备份设备全部分区 ...");
         let bdir = backup_dir_for(&dir)?;
-        do_backup_all(&mut tn, ip, &bdir, &parts, &tools_data, &log)?;
+        do_backup_all(&mut tn, ip, &bdir, &parts, &tools_data, true, &log)?;
+        log("[3/5] 备份完成，继续复用 /tmp/zxtools 与接收器 ...");
     } else {
         log("[3/5] 注入接收器并上传 Linux 刷写工具 ...");
         inject_receiver(&mut tn, &log)?;
