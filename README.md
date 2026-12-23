@@ -40,6 +40,8 @@ ZTE ZX279131/132/133（当前实机验证：SG350H / ZX279133）**不拆机、�
 | `0x99999999 44444444 55555555 aaaaaaaa` + FIT@0x1e0（`sg350h_loader_slot.bin`） | kernel 槽模式（自用） | 物理 **0x200000** 起 2 MiB（kernel0 / mt3 / loader / 官方 ubiconcat0 前 2 MiB） | 写前读取 `BootImageNum`，不为 0 原地改为 `0x00000000` |
 | U-Boot legacy uImage `27 05 19 56`（`sg350h_loader_env.bin`） | env 引导模式（公开发布） | others(mt7) 内偏移 `0x100000` → 物理 **0x4300000** 起 1 MiB | 不动 `BootImageNum`；改写 mtd1 `0x180000` 的 env 区 512 KiB：替换 `bootcmd` 为 `nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000`（重算前 4 字节小端 CRC32 并读回校验） |
 
+> **env 模式的前提**：Linux 下需要 `others(mt7)` 与 `boot(mtd1)` 的 env 区都可写（MTD_WRITEABLE）。原厂固件满足；ZWRT 布局里 `others`/`boot` 常被 DTS 标成 `read-only`（例如 others=mtd4 的 8 分区布局），工具只调用通用 MTD 接口、不加载内核模块，无法绕过内核的只读保护，会明确报“只读分区”而不写入。此时请在已运行的 loader Web 恢复页（`http://192.168.0.1/` →「更新 U-Boot」）上传 `sg350h_loader_env.bin`，loader 直接写裸 NAND，不受 Linux DTS 只读限制；或回原厂固件后再用本工具。
+
 **kernel 槽模式写入位置**：物理地址 **0x200000** 起 2 MiB（原厂分区表里叫 `kernel0` / mt3；ZWRT 布局里叫
 `loader`；ZWRT 官方布局里叫 `ubiconcat0` 的前 2 MiB）。按物理地址+大小定位，不依赖分区名或索引。
 
