@@ -162,6 +162,7 @@ zx27913x-uboot-tools flash-uboot --profile sg350h --image <loader> --confirm FLA
 
 ## 版本
 
+- **v1.3.8**（2026-12-23）：备份回传改用 `/dev/mtdN` 字符设备读取（优先，与 Web 备份路径一致；无则退回 `/dev/mtdblockN`），解决 G7615 上经 mtdblock 4KB 分页读只有 ~0.8 MB/s 的问题。
 - **v1.3.7**（2026-12-23）：备份速度优化与可观测性——`stream-out` 设备端 1 MiB 块 + 4 MiB SO_SNDBUF/TCP_NODELAY；Windows 助手收端 1 MiB 块 + 4 MiB SO_RCVBUF；每个分区日志输出 MB/s 与耗时，备份结束输出总量/平均速率。
 - **v1.3.6**（2026-12-23）：Web 界面（`serve`）同步支持 G7615V1：刷写页只显示一个「U-Boot loader 镜像」上传框（`uboot.bin`），走 env 模板模式（others 0x320000 + env 0x280000 整块模板），不再显示旧的 stage2/槽 A/槽 B 表单。
 - **v1.3.5**（2026-12-23）：`flash-uboot` 新增 G7615V1（ZX279132）env 模板装载（独立机型表 `src/env_tmpl_install.rs`，不改 SG350H 字段）：legacy uImage loader 写 `others` 0x320000 槽 + `u-boot` env 块 0x280000 整块模板；Windows 助手 g7615v1 机型表现可直接刷入（loader 文件名 `g7615_loader.uImage`）。

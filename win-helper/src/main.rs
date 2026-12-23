@@ -591,7 +591,9 @@ fn do_backup_all(
         let fname = format!("mtd{idx}-{safe}.bin");
         log(&format!("下载 mtd{idx} {name}（{} 字节）-> {fname} ...", size));
         let t0 = std::time::Instant::now();
-        let _ = tn.exec(&format!("killall zxtools 2>/dev/null || true; ( /tmp/zxtools stream-out --port 18090 --file /dev/mtdblock{idx} </dev/null >/dev/null 2>&1 & )"), 8000);
+        // 优先用 /dev/mtdN（字符设备，厂商内核 mtdchar 读比 mtdblock 的 4KB 分页快很多，
+        // 与 Web 备份路径一致）；设备没有 mtdchar 时再退回 /dev/mtdblockN。
+        let _ = tn.exec(&format!("killall zxtools 2>/dev/null || true; ( f=/dev/mtd{idx}; [ -r $f ] || f=/dev/mtdblock{idx}; /tmp/zxtools stream-out --port 18090 --file $f </dev/null >/dev/null 2>&1 & )"), 8000);
         let mut stream = None;
         for _ in 0..50 {
             if let Ok(s) = TcpStream::connect(format!("{ip}:18090")) { stream = Some(s); break; }
