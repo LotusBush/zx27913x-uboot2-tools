@@ -71,6 +71,6 @@ cargo build --release --target x86_64-pc-windows-gnu --manifest-path win-helper/
 | profile | 识别特征 | kernel 槽 | env 引导 | 特权密码 |
 |---|---|---|---|---|
 | `sg350h` | 保留分区物理地址+大小（boot@0 2M、kernel1@0x2200000 32M、others@0x4200000 6M、parameter tags@0x4800000 4M、GN25L95@0xff00000 1M） | `uboot_target` 0x200000/2M + BootImageNum 归零 | `env_boot` others 0x4300000 1M + mtd1 0x180000 env bootcmd | `aDm8H%MdA` |
-| `g7615v1` | mtd 签名（u-boot 3M / dbus / kernel1 48M…） | 无（旧 zte3m boot 流程） | 无 | （未登记） |
+| `g7615v1` | mtd 签名（u-boot 3M / dbus / kernel1 48M…） | 无（旧 zte3m boot 流程） | env 模板模式（`src/env_tmpl_install.rs` 独立表：loader→others 0x320000、env 0x280000 整块模板） | （未登记） |
 | `skd848` | mtd 签名 | 无 | 无 | （未登记） |
 | `generic` | 兜底（仅备份） | - | - | - |

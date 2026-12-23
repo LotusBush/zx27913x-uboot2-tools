@@ -38,6 +38,7 @@ ZTE ZX279131/132/133（当前实机验证：SG350H / ZX279133）**不拆机、�
 | 镜像头 | 模式 | 写入位置 | 额外动作 |
 |---|---|---|---|
 | `0x99999999 44444444 55555555 aaaaaaaa` + FIT@0x1e0（`sg350h_loader_slot.bin`） | kernel 槽模式（自用） | 物理 **0x200000** 起 2 MiB（kernel0 / mt3 / loader / 官方 ubiconcat0 前 2 MiB） | 写前读取 `BootImageNum`，不为 0 原地改为 `0x00000000` |
+| U-Boot legacy uImage `27 05 19 56`（`g7615_loader.uImage`，G7615V1） | env 模板模式（G7615V1） | loader 写 `others(mt2)` 内偏移 `0x20000` → 物理 **0x320000** 起 1.9 MiB（0x1e0000）；env 块（`u-boot(mt1)` 内 `0x280000`，128 KiB）整块写 loader 内嵌明文模板（`bootcmd: mw.l 0x8c000000 0; nand read 0x8e000000 0x320000 0xaa800; bootm 0x8e000000; ... run bootcmd_orig`，头 4 字节整块 CRC32 读回校验） |
 | U-Boot legacy uImage `27 05 19 56`（`sg350h_loader_env.bin`） | env 引导模式（公开发布） | others(mt7) 内偏移 `0x100000` → 物理 **0x4300000** 起 1 MiB | 不动 `BootImageNum`；改写 mtd1 `0x180000` 的 env 区 512 KiB：替换 `bootcmd` 为 `nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000`（重算前 4 字节小端 CRC32 并读回校验） |
 
 > **env 模式的前提**：Linux 下需要 `others(mt7)` 与 `boot(mtd1)` 的 env 区都可写（MTD_WRITEABLE）。原厂固件满足；ZWRT 布局里 `others`/`boot` 常被 DTS 标成 `read-only`（例如 others=mtd4 的 8 分区布局），工具只调用通用 MTD 接口、不加载内核模块，无法绕过内核的只读保护，会明确报“只读分区”而不写入。此时请在已运行的 loader Web 恢复页（`http://192.168.0.1/` →「更新 U-Boot」）上传 `sg350h_loader_env.bin`，loader 直接写裸 NAND，不受 Linux DTS 只读限制；或回原厂固件后再用本工具。
@@ -161,6 +162,7 @@ zx27913x-uboot-tools flash-uboot --profile sg350h --image <loader> --confirm FLA
 
 ## 版本
 
+- **v1.3.5**（2026-12-23）：`flash-uboot` 新增 G7615V1（ZX279132）env 模板装载（独立机型表 `src/env_tmpl_install.rs`，不改 SG350H 字段）：legacy uImage loader 写 `others` 0x320000 槽 + `u-boot` env 块 0x280000 整块模板；Windows 助手 g7615v1 机型表现可直接刷入（loader 文件名 `g7615_loader.uImage`）。
 - **v1.3.4**（2026-12-23）：通用工具发布包不再打包 `sg350h_loader_env.bin`（任何机型的 loader 都不随包分发，用户按机型自行获取并放到程序同目录）。
 - **v1.3.3**（2026-12-23）：备份目录去掉时间戳，直接用设备名（`backup\<profile>\`，如 `backup\sg350h\`），重复备份直接覆盖同名文件。
 - **v1.3.2**（2026-12-23）：修复“先备份再刷入”时备份收尾误删 `/tmp/zxtools` 与 `/tmp/zx_recv` 导致后续上传 loader 卡住/失败；备份后刷入复用已上传工具（keep_tmp），单按钮备份仍清理。

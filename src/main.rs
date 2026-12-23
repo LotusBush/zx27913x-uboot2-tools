@@ -20,7 +20,7 @@ fn usage() -> ! {
   zx27913x-uboot-tools env-set  --profile <id> --set KEY=VALUE [--set ...] --confirm ENV\n\
   zx27913x-uboot-tools serve  --profile <id> [--listen 0.0.0.0:3333] [--staging-dir /var/tmp/zx-stage]   (browser UI: back up, then flash)
   zx27913x-uboot-tools flash  --profile <id> --stage2 <file> [--slot-a <file> --slot-b <file>]\n\
-  zx27913x-uboot-tools flash-uboot --profile <id> --image <loader> --confirm FLASH   (SG350H slot/env auto)\n\
+  zx27913x-uboot-tools flash-uboot --profile <id> --image <loader> --confirm FLASH   (SG350H slot/env · G7615V1 env 模板 auto)\n\
                  [--allow-unknown for headerless images]\n\
   zx27913x-uboot-tools pack   --model <id> --stage2 <raw.bin> --out <packed.bin>   (adds ZXB1 model header)\n\
 \n\

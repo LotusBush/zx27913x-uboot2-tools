@@ -1,6 +1,7 @@
 pub mod detect;
 pub mod digest;
 pub mod env;
+pub mod env_tmpl_install;
 pub mod mtd;
 pub mod manifest;
 pub mod ops;

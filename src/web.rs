@@ -10,6 +10,7 @@ use crate::env as envmod;
 use crate::mtd::{self, Mtd};
 use crate::ops::{self, Log};
 use crate::profiles::{BootImageNumSpec, EnvBootSpec, Profile, UbootTarget};
+use crate::env_tmpl_install::{self, EnvTemplateInstall};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::FileExt;
@@ -764,11 +765,16 @@ pub fn flash_uboot_cli(profile: &'static Profile, image_path: &str, confirm: &st
     if confirm != "FLASH" {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing: pass --confirm FLASH"));
     }
-    let target = profile.uboot_target.as_ref()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("profile {} 不支持 flash-uboot（无 uboot_target）", profile.id)))?;
     let uimg = std::fs::read(image_path)?;
     let log = Log::new();
     log.push(&format!("profile {} - {} 镜像 {} 字节", profile.id, profile.title, uimg.len()));
+    // 独立机型表：env 模板装载（整块 env 模板 + loader 槽），与 SG350H 的字段互不影响
+    if let Some(spec) = env_tmpl_install::get(profile.id) {
+        do_flash_env_template(spec, &uimg, &log)?;
+        return Ok(log.take());
+    }
+    let target = profile.uboot_target.as_ref()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("profile {} 不支持 flash-uboot（无 uboot_target）", profile.id)))?;
     if !uimg.starts_with(&ZTE_SLOT_MAGIC) {
         if let Some(eb) = &profile.env_boot {
             let ctx = Ctx { profile, staging: String::new(), header: String::new() };
@@ -780,6 +786,76 @@ pub fn flash_uboot_cli(profile: &'static Profile, image_path: &str, confirm: &st
     log.push(&format!("U-Boot 镜像校验通过（{} 字节：ZTE slot 0x99999999 + FIT → kernel 槽模式）", uimg.len()));
     do_flash_kernel_write(target, profile.bootimagenum.as_ref(), &uimg, &log)?;
     Ok(log.take())
+}
+
+/// 独立机型表：整块写 env 模板 + 写 loader 槽（G7615V1 等）。
+/// 原厂 U-Boot 读明文 env 的 bootcmd 决定从 loader 槽加载；loader 启动后会把同一模板写回 env。
+fn do_flash_env_template(spec: &EnvTemplateInstall, uimg: &[u8], log: &Log) -> io::Result<()> {
+    validate_legacy_uimage(uimg, spec.loader_image_max)?;
+    log.push(&format!(
+        "U-Boot 镜像校验通过（{} 字节：legacy uImage，env 模板引导模式）",
+        uimg.len()
+    ));
+    if spec.template.len() > spec.env_size as usize || spec.template.len() < 16 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env 模板长度非法"));
+    }
+    // 模板头是整块（0xFF 填充后）的 CRC32，先完整校验再写
+    let mut env = vec![0xFFu8; spec.env_size as usize];
+    env[..spec.template.len()].copy_from_slice(spec.template);
+    let crc = u32::from_le_bytes([env[0], env[1], env[2], env[3]]);
+    if crate::digest::crc32(&env[4..]) != crc {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env 模板 CRC 校验失败"));
+    }
+    if !env.windows(spec.bootcmd.len()).any(|w| w == spec.bootcmd.as_bytes()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env 模板里缺少预期 bootcmd"));
+    }
+
+    log.push(&format!(
+        "env 模板引导模式：loader 写 {}（{}）offset 0x{:x}（物理 0x{:x}，{}），并整块写 env 模板（物理 0x{:x}，{}）",
+        spec.loader_label,
+        spec.loader_partition,
+        spec.loader_offset,
+        spec.loader_part_phys + spec.loader_offset,
+        human(spec.loader_slot_len),
+        spec.env_part_phys + spec.env_offset,
+        human(spec.env_size)
+    ));
+    log.push(&format!("env bootcmd: {}", spec.bootcmd));
+
+    let opart = find_phys_part_exact(spec.loader_part_phys, spec.loader_part_size)?;
+    let omtd = open_mtd_rw(&opart, spec.loader_label)?;
+    let mut buf = vec![0xFFu8; spec.loader_slot_len as usize];
+    buf[..uimg.len()].copy_from_slice(uimg);
+    ops::write_region(&omtd, spec.loader_offset, spec.loader_slot_len, &buf)?;
+    log.push(&format!(
+        "loader 已写入 {}（{}）offset 0x{:x}，{} 字节（0xFF 补齐到 {}），逐块读回校验通过",
+        spec.loader_label,
+        spec.loader_partition,
+        spec.loader_offset,
+        uimg.len(),
+        human(spec.loader_slot_len)
+    ));
+
+    let epart = find_phys_part_exact(spec.env_part_phys, spec.env_part_size)?;
+    let emtd = open_mtd_rw(&epart, spec.env_label)?;
+    ops::write_region(&emtd, spec.env_offset, spec.env_size, &env)?;
+    let back = emtd.read(spec.env_offset, spec.env_size as usize)?;
+    if back.len() != spec.env_size as usize {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env 区读回不完整"));
+    }
+    let bcrc = u32::from_le_bytes([back[0], back[1], back[2], back[3]]);
+    if crate::digest::crc32(&back[4..]) != bcrc {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env 读回 CRC 校验失败"));
+    }
+    if !back.windows(spec.bootcmd.len()).any(|w| w == spec.bootcmd.as_bytes()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "env 读回未找到模板 bootcmd"));
+    }
+    log.push(&format!(
+        "env 模板已写入 {}（{}）offset 0x{:x}，{} 字节，CRC 与 bootcmd 读回校验通过",
+        spec.env_label, spec.env_partition, spec.env_offset, spec.env_size
+    ));
+    log.push("刷写完成；重启后由 env bootcmd 引导 loader 槽内的 loader。");
+    Ok(())
 }
 
 /// 按机型把 U-Boot 刷到指定位置（sg350h = 原厂 mt3 / kernel0 前 2 MiB）。
@@ -865,6 +941,29 @@ mod tests {
         assert_eq!((e.env_offset, e.env_size), (0x180000, 0x80000));
         assert_eq!(e.bootcmd, "nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000");
         assert_eq!(p.phys_features.len(), 5);
+    }
+
+    #[test]
+    fn g7615_env_template_contract_is_stable() {
+        let p = crate::profiles::get("g7615v1").unwrap();
+        // G7615 不依赖 SG350H 的 uboot_target/env_boot 字段（保持两者互不影响）
+        assert!(p.uboot_target.is_none());
+        assert!(p.env_boot.is_none());
+        let s = crate::env_tmpl_install::get("g7615v1").unwrap();
+        assert_eq!((s.loader_part_phys, s.loader_part_size), (0x300000, 0x200000));
+        assert_eq!((s.loader_offset, s.loader_slot_len), (0x20000, 0x1e0000));
+        assert_eq!(s.loader_image_max, 0xaa800);
+        assert_eq!((s.env_part_phys, s.env_part_size), (0x0, 0x300000));
+        assert_eq!((s.env_offset, s.env_size), (0x280000, 0x20000));
+        assert_eq!(s.template.len(), 809);
+        let mut env = vec![0xFFu8; s.env_size as usize];
+        env[..s.template.len()].copy_from_slice(s.template);
+        let crc = u32::from_le_bytes([env[0], env[1], env[2], env[3]]);
+        assert_eq!(crc, 0x314ba83b);
+        assert_eq!(crate::digest::crc32(&env[4..]), crc);
+        let txt = String::from_utf8_lossy(&env[4..]);
+        assert!(txt.contains(&format!("bootcmd={}", s.bootcmd)));
+        assert!(s.bootcmd.contains("0x320000") && s.bootcmd.contains("0xaa800"));
     }
 
     #[test]
