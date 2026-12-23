@@ -895,7 +895,7 @@ fn do_flash_env_template(spec: &EnvTemplateInstall, uimg: &[u8], log: &Log) -> i
         log,
     )?;
     if _o_char {
-        log.push("mtdblock 写入被拒，loader 已经由 /dev/mtdN 字符节点写入并用字符节点读回校验".to_string());
+        log.push("mtdblock 写入被拒，loader 已经由 /dev/mtdN 字符节点写入并用字符节点读回校验");
     }
     log.push(&format!(
         "loader 已写入 {}（{}）offset 0x{:x}，{} 字节（0xFF 补齐到 {}），逐块读回校验通过",
