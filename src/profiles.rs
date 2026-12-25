@@ -251,11 +251,15 @@ pub const SKD848: Profile = Profile {
     stage2_banner: "U-Boot 2016.01-rc3+",
     env_format: "crc32-le",
     dram_mib: 512,
-    flash_form: "standard",
-    uboot_target: None,
-    bootimagenum: None,
+    flash_form: "uboot",
+    // 2026-12-25 kernel-slot mode (verified on device): ZTE slot 0x1e0 + FIT
+    // written to kernel0 front 2 MiB, BootImageNum=0 selects A slot.
+    uboot_target: Some(UbootTarget { label: "mt3", partition: "kernel0", offset: 0, max_bytes: 0x200000, phys: 0x200000 }),
+    bootimagenum: Some(BootImageNumSpec { label: "mt7", partition: "others", offset: 0x0, required: 0, phys: 0x4200000, size: 0x600000 }),
     env_boot: None,
-    phys_features: &[],
+    // Reserved physical partition geometry: same SG350H-family skeleton, but
+    // last 4 MiB is awifi (0xfc00000) instead of GN25L95_datas (0xff00000).
+    phys_features: &[(0x0, 0x200000), (0x2200000, 0x2000000), (0x4200000, 0x600000), (0x4800000, 0x400000), (0xfc00000, 0x400000)],
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp", 0x200000), ("osgi", 0x1e00000), ("plugin_data", 0x6000000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("awifi", 0x400000)],
     kernel_release: "4.19.135",
 };

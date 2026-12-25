@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | ZTE ZXHN SG350H (ZX279133) | `sg350h` | 5 项保留分区物理地址+大小 + others 开头 `BootImageNum=` | ✅ Web / Windows 助手 | ✅ kernel 槽 / env 引导 双模式（实机验证） |
 | ZTE ZXHN G7615V1 (ZX279132) | `g7615v1` | 原厂 mtd 分区名+大小签名 | ✅ Web / Windows 助手 | ✅ env 模板模式（2026-12-23 实机验证） |
-| SK-D848 (ZX279131) | `skd848` | mtd 签名 | ✅ | ❌ 未适配（`uboot_target` 空，Web 报未适配） |
+| SK-D848 (ZX279131) | `skd848` | 5 项保留分区物理地址+大小（boot@0 2M、kernel1@0x2200000 32M、others@0x4200000 6M、parameter tags@0x4800000 4M、awifi@0xfc00000 4M） | ✅ Web / Windows 助手 | ✅ kernel 槽模式（2026-12-25 完成工具适配；loader 见 zx27913x-uboot2 发布页） |
 | 未识别设备 | `generic` | 兜底 | ✅ | ❌ |
 
 ---
@@ -86,3 +86,26 @@ env 模式前提：Linux 下 `others` 与 `boot` env 区可写。ZWRT 官方 DTS
 ## generic（未识别机型）
 
 兜底 profile：随机型识别失败（如 `serve` 无 /proc/mtd）时用于开放备份页；`flash_form == "unadapted"`，任何刷入都在入口被拒绝，只读操作不受影响。
+
+## SKD848 (ZX279131)
+
+原厂内核 4.19.135，512 MiB DRAM，256 MiB SPI NAND。SKD848 **只走 kernel 槽模式**（env 模式已证不可行；启动时原厂会自动修复 env，工具不写 env）。
+
+### 识别（`phys_features`）
+
+| 保留分区 | 物理地址 | 大小 |
+|---|---|---|
+| boot | 0x00000000 | 2 MiB |
+| kernel1 | 0x02200000 | 32 MiB |
+| others | 0x04200000 | 6 MiB |
+| parameter tags | 0x04800000 | 4 MiB |
+| awifi | 0x0fc00000 | 4 MiB |
+
+与 SG350H 的区别：末项是 `awifi` 4 MiB @0xfc00000（SG350H 是 `GN25L95_datas` 1 MiB @0xff00000），互不误判。
+
+### 刷入（kernel 槽模式，`uboot_target` + `bootimagenum`）
+
+- 镜像：`skd848_loader_slot.bin`（ZTE slot 头 `0x99999999...` + FIT `d00dfeed@0x1e0`，≤ 2 MiB）
+- 写入：物理 **0x200000** 起 2 MiB（kernel0 / mt3），0xFF 补齐，逐块读回校验
+- 写前核对 `others`(mt7，物理 0x4200000，分区内偏移 **0x0**) 的 `BootImageNum=`；不为 `0x00000000` 时原地改写为 0 并读回复核
+- Windows 助手：独立 `detect_skd848` + `WinModel` 追加项，特权密码 `aDm8H%MdA`，loader 候选 `skd848_loader_slot.bin` / `skd848_loader.bin` / `loader.uImage`

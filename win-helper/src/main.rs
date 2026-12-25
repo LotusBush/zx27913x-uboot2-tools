@@ -518,6 +518,15 @@ fn detect_g7615v1(probe: &str, parts: &[(u32, String, u64)]) -> bool {
         || (low.contains("g7615") && has("dbus", 0x200000))
 }
 
+fn detect_skd848(_probe: &str, parts: &[(u32, String, u64)]) -> bool {
+    let has = |name: &str, size: u64| parts.iter().any(|(_, n, s)| n == name && *s == size);
+    // SKD848 factory layout: awifi 4 MiB (not GN25L95_datas 1 MiB on SG350H),
+    // parameter tags 4 MiB, others 6 MiB, kernel1 32 MiB, kernel0 32 MiB.
+    has("awifi", 0x400000) && has("others", 0x600000)
+        && has("parameter tags", 0x400000)
+        && has("kernel0", 0x2000000) && has("kernel1", 0x2000000)
+}
+
 const MODELS: &[WinModel] = &[
     WinModel {
         profile: "sg350h",
@@ -532,6 +541,13 @@ const MODELS: &[WinModel] = &[
         priv_pass: "",
         loader_files: &["g7615_loader.uImage", "g7615_loader.bin", "g7615_loader_env.bin", "loader.uImage"],
         detect: detect_g7615v1,
+    },
+    WinModel {
+        profile: "skd848",
+        title: "SKD848 (ZX279131)",
+        priv_pass: "aDm8H%MdA",
+        loader_files: &["skd848_loader_slot.bin", "skd848_loader.bin", "loader.uImage"],
+        detect: detect_skd848,
     },
 ];
 

@@ -1,6 +1,6 @@
 [package]
 name = "zx27913x-uboot2-win-helper"
-version = "1.1.6"
+version = "1.1.7"
 edition = "2021"
 license = "GPL-2.0-only"
 description = "Windows Telnet one-click helper for zx27913x-uboot2 loader flashing"

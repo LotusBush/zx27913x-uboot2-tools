@@ -292,8 +292,26 @@ mod tests {
     #[test]
     fn legacy_skd848_does_not_match_sg350h() {
         let skd = crate::profiles::get("skd848").unwrap();
-        let info = info_with(
-            skd.mtd_signature.iter().map(|(n, s)| (n.to_string(), 0, *s, 131072)).collect(), "4.19.135");
+        // SKD848 now carries phys_features (kernel-slot mode); supply real
+        // physical offsets from profiles/skd848.json so the test fixture
+        // reflects /proc/mtd instead of offset=0 placeholders.
+        let parts: Vec<(String, u64, u64, u64)> = vec![
+            ("u-boot".into(), 0x0, 0x200000, 131072),
+            ("kernel0".into(), 0x200000, 0x2000000, 131072),
+            ("kernel1".into(), 0x2200000, 0x2000000, 131072),
+            ("others".into(), 0x4200000, 0x600000, 131072),
+            ("parameter tags".into(), 0x4800000, 0x400000, 131072),
+            ("usercfg".into(), 0x4c00000, 0x800000, 131072),
+            ("middleware".into(), 0x5400000, 0x400000, 131072),
+            ("wlan".into(), 0x5800000, 0x400000, 131072),
+            ("phoneapp".into(), 0x5c00000, 0x200000, 131072),
+            ("phoneapp1".into(), 0x5e00000, 0x200000, 131072),
+            ("osgi".into(), 0x6000000, 0x1e00000, 131072),
+            ("osgi1".into(), 0x7e00000, 0x1e00000, 131072),
+            ("plugin_data".into(), 0x9c00000, 0x6000000, 131072),
+            ("awifi".into(), 0xfc00000, 0x400000, 131072),
+        ];
+        let info = info_with(parts, "4.19.135");
         assert!(signature_matches(skd, &info));
         assert!(!signature_matches(crate::profiles::get("sg350h").unwrap(), &info));
     }

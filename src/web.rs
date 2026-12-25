@@ -1004,6 +1004,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn skd848_kernel_slot_contract_is_stable() {
+        let p = crate::profiles::get("skd848").unwrap();
+        assert_eq!(p.soc, "ZX279131");
+        assert_eq!(p.flash_form, "uboot");
+        let t = p.uboot_target.expect("skd848 needs uboot_target");
+        assert_eq!(t.phys, 0x200000);
+        assert_eq!(t.max_bytes, 0x200000);
+        assert_eq!(t.partition, "kernel0");
+        let b = p.bootimagenum.expect("skd848 needs bootimagenum");
+        assert_eq!(b.phys, 0x4200000);
+        assert_eq!(b.size, 0x600000);
+        assert_eq!(b.offset, 0x0);
+        assert_eq!(b.required, 0);
+        assert!(p.env_boot.is_none());
+        assert_eq!(p.phys_features.len(), 5);
+    }
+
+    #[test]
     fn sg350h_profile_contract_is_stable() {
         // Regression guard: adding new models must never alter the verified
         // SG350H constants (target offsets / env layout / bootcmd / BootImageNum).
