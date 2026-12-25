@@ -154,7 +154,11 @@ impl Mtd {
             Ok(f) => Some(f),
             // 回退：部分厂商内核 /dev/mtdblockN 拒绝 O_RDWR（EPERM），但字符设备可写，
             // 用字符设备做 pwrite/pread 即可（与 nandwrite 相同路径）。
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(libc::EPERM) => None,
+            // Some vendor kernels expose /dev/mtdblockN but fail O_RDWR with
+            // EPERM or ENXIO (no such device/address); the char node is authoritative.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied
+                || e.raw_os_error() == Some(libc::EPERM)
+                || e.raw_os_error() == Some(libc::ENXIO) => None,
             Err(e) => {
                 return Err(io::Error::new(e.kind(), format!("打开 {block_path}（mtd{index} {}）读写失败: {e}", partition.name)));
             }
@@ -352,8 +356,11 @@ pub fn read_head_by_name(name: &str, len: usize) -> io::Result<(Vec<u8>, Partiti
         .into_iter()
         .find(|x| x.name == name)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{name}'")))?;
-    let path = find_block_node(p.index)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no block node for mtd{}", p.index)))?;
+    // Prefer the char node: on some vendor kernels /dev/mtdblockN exists but
+    // open/read returns ENXIO while /dev/mtdN works.  Fall back to block node.
+    let path = find_char_node(p.index)
+        .or_else(|| find_block_node(p.index))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no node for mtd{}", p.index)))?;
     let f = File::open(&path)?;
     let mut buf = vec![0u8; len];
     let mut done = 0usize;
@@ -376,7 +383,8 @@ pub fn read_by_name(name: &str, offset: u64, len: usize) -> io::Result<Vec<u8>> 
         .into_iter()
         .find(|x| x.name == name)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("no partition named '{name}'")))?;
-    let path = find_block_node(p.index)
+    let path = find_char_node(p.index)
+        .or_else(|| find_block_node(p.index))
         .unwrap_or_else(|| format!("/dev/mtd{}", p.index));
     let f = File::open(&path)?;
     let mut buf = vec![0u8; len];
