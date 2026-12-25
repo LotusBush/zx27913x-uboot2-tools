@@ -1019,6 +1019,7 @@ mod tests {
         assert_eq!(b.required, 0);
         assert!(p.env_boot.is_none());
         assert_eq!(p.phys_features.len(), 5);
+        assert_eq!(p.kernel_release, "4.1.25");
     }
 
     #[test]

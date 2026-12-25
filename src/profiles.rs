@@ -261,7 +261,8 @@ pub const SKD848: Profile = Profile {
     // last 4 MiB is awifi (0xfc00000) instead of GN25L95_datas (0xff00000).
     phys_features: &[(0x0, 0x200000), (0x2200000, 0x2000000), (0x4200000, 0x600000), (0x4800000, 0x400000), (0xfc00000, 0x400000)],
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp", 0x200000), ("osgi", 0x1e00000), ("plugin_data", 0x6000000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("awifi", 0x400000)],
-    kernel_release: "4.19.135",
+    // SKD848 factory kernel is 4.1.25+ (verified on device 2026-12-25), not 4.19.x.
+    kernel_release: "4.1.25",
 };
 
 pub fn all() -> &'static [(&'static str, &'static Profile)] {
