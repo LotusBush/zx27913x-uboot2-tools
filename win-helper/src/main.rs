@@ -674,6 +674,77 @@ fn do_backup_all(
     Ok(())
 }
 
+fn model_by_profile(id: &str) -> Option<&'static WinModel> {
+    MODELS.iter().find(|m| m.profile == id)
+}
+
+fn parse_zxtools_profile(out: &str) -> Option<String> {
+    for l in out.lines() {
+        let t = l.trim();
+        if let Some(rest) = t.strip_prefix("profile ") {
+            if let Some((id, _)) = rest.split_once(" - ") {
+                let id = id.trim();
+                if !id.is_empty() { return Some(id.to_string()); }
+            }
+        }
+    }
+    None
+}
+
+fn default_priv_passwords() -> Vec<&'static str> {
+    let mut v = Vec::new();
+    for m in MODELS {
+        if !m.priv_pass.is_empty() && !v.contains(&m.priv_pass) { v.push(m.priv_pass); }
+    }
+    v
+}
+
+/// 提权：优先用初步识别机型的 su 密码；未识别（例如原厂 SKD848 的
+/// devicetree model 是 "ZTE 131G"）则尝试机型表里登记的 su 密码。
+fn ensure_root(tn: &mut Telnet, root_now: bool, model: Option<&WinModel>, log: &dyn Fn(&str)) -> io::Result<()> {
+    if root_now { return Ok(()); }
+    let mut cand: Vec<&'static str> = Vec::new();
+    if let Some(m) = model {
+        if !m.priv_pass.is_empty() { cand.push(m.priv_pass); }
+    }
+    for p in default_priv_passwords() {
+        if !cand.contains(&p) { cand.push(p); }
+    }
+    if cand.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "当前为非特权模式，但机型表中没有可用的 su 密码"));
+    }
+    let mut last_err = None;
+    for p in cand {
+        match tn.escalate(p, log) {
+            Ok(()) => return Ok(()),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "su 提权失败")))
+}
+
+/// 上传 zxtools 并用设备内 `model` 子命令做权威识别：
+/// parameter tags 型号优先，失败再读 Linux 设备名（与工具自身逻辑一致）。
+fn device_identify(
+    tn: &mut Telnet,
+    ip: &str,
+    tools_data: &[u8],
+    log: &dyn Fn(&str),
+) -> io::Result<&'static WinModel> {
+    inject_receiver(tn, log)?;
+    push_file(tn, ip, "zxtools", tools_data, log)?;
+    let (out, _) = tn.exec("chmod 755 /tmp/zxtools && /tmp/zxtools model", 20000)?;
+    for l in out.lines() {
+        if !l.trim().is_empty() { log(&format!("  {}", l.trim_end())); }
+    }
+    let pid = parse_zxtools_profile(&out).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "设备内机型识别失败：zxtools model 未返回 profile")
+    })?;
+    model_by_profile(&pid).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, format!("设备机型未适配（profile {}），已支持：{}", pid, model_names()))
+    })
+}
+
 fn run_backup(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str) -> io::Result<()> {
     let log = |s: &str| unsafe { ui_log(hwnd, s) };
     log("========================================");
@@ -690,7 +761,7 @@ fn run_backup(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str) -> io::Re
     let login_txt = tn.login(user, pass)?;
     let root_now = tn.prompt_is_root() || login_txt.trim_end().ends_with('#');
     log(if root_now { "登录成功，已是特权模式（root）。" } else { "登录成功，当前为非特权模式（普通用户）。" });
-    log("[2/4] 读取设备信息并判断机型 ...");
+    log("[2/4] 读取设备信息 ...");
     let probe_cmd = "cat /proc/mtd; echo ===CMD===; cat /proc/cmdline 2>/dev/null; echo ===MODEL===; cat /sys/firmware/devicetree/base/model 2>/dev/null; cat /tmp/sysinfo/model 2>/dev/null; echo; uname -a";
     let (probe, _rc) = tn.exec(probe_cmd, 12000)?;
     let parts = parse_mtd(&probe);
@@ -698,17 +769,11 @@ fn run_backup(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str) -> io::Re
         let t = l.trim_end();
         if !t.is_empty() { log(&format!("  {t}")); }
     }
-    let model = detect_model(&probe, &parts).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, format!("自动识别机型失败（已支持：{}）", model_names()))
-    })?;
+    let prelim = detect_model(&probe, &parts);
+    ensure_root(&mut tn, root_now, prelim, &log)?;
+    log("[3/4] 上传工具并由设备读取机型（parameter tags 优先）...");
+    let model = device_identify(&mut tn, ip, &tools_data, &log)?;
     log(&format!("识别机型: {} → profile {}", model.title, model.profile));
-    if !root_now {
-        if model.priv_pass.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("机型 {} 没有登记特权密码，无法提权", model.title)));
-        }
-        tn.escalate(model.priv_pass, &log)?;
-    }
-    log("[3/4] 准备接收器 ...");
     log("[4/4] 下载全部分区 ...");
     let dir = backup_dir_for(&exe_dir, model)?;
     do_backup_all(&mut tn, ip, &dir, &parts, &tools_data, false, &log)?;
@@ -733,7 +798,7 @@ fn run_flash(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str, do_backup:
     let root_now = tn.prompt_is_root() || login_txt.trim_end().ends_with('#');
     log(if root_now { "登录成功，已是特权模式（root）。" } else { "登录成功，当前为非特权模式（普通用户）。" });
 
-    log("[2/5] 读取设备信息并判断机型 ...");
+    log("[2/5] 读取设备信息 ...");
     let probe_cmd = "cat /proc/mtd; echo ===CMD===; cat /proc/cmdline 2>/dev/null; echo ===MODEL===; cat /sys/firmware/devicetree/base/model 2>/dev/null; cat /tmp/sysinfo/model 2>/dev/null; echo; uname -a";
     let (probe, _rc) = tn.exec(probe_cmd, 12000)?;
     let parts = parse_mtd(&probe);
@@ -741,47 +806,31 @@ fn run_flash(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str, do_backup:
         let t = l.trim_end();
         if !t.is_empty() { log(&format!("  {t}")); }
     }
-    let model = detect_model(&probe, &parts).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, format!("自动识别机型失败（已支持：{}）", model_names()))
-    })?;
+    let prelim = detect_model(&probe, &parts);
+    ensure_root(&mut tn, root_now, prelim, &log)?;
+
+    log("[3/5] 上传 Linux 工具并由设备读取机型（parameter tags 优先）...");
+    let tools_data = std::fs::read(&tools)?;
+    let model = device_identify(&mut tn, ip, &tools_data, &log)?;
     let profile = model.profile;
     let model_name = model.title;
-    log(&format!("识别机型: {model_name} → profile {profile}"));
-    if !root_now {
-        if model.priv_pass.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("机型 {model_name} 没有登记特权密码，无法提权")));
-        }
-        tn.escalate(model.priv_pass, &log)?;
-    }
+    log(&format!("确认机型: {model_name} → profile {profile}"));
+
     let loader = find_file(&dir, model.loader_files)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("同目录缺少 {model_name} 的 zx27913x-uboot2 loader 固件（候选：{}）", model.loader_files.join(", "))))?;
     log(&format!("loader 固件: {}", loader.display()));
     let loader_data = std::fs::read(&loader)?;
-    let tools_data = std::fs::read(&tools)?;
 
     if do_backup {
         log("[3/5] 先备份设备全部分区 ...");
         let bdir = backup_dir_for(&dir, model)?;
         do_backup_all(&mut tn, ip, &bdir, &parts, &tools_data, true, &log)?;
-        log("[3/5] 备份完成，继续复用 /tmp/zxtools 与接收器 ...");
+        log("[4/5] 备份完成，继续上传 loader 固件 ...");
     } else {
-        log("[3/5] 注入接收器并上传 Linux 刷写工具 ...");
-        inject_receiver(&mut tn, &log)?;
-        push_file(&mut tn, ip, "zxtools", &tools_data, &log)?;
+        log("[4/5] 上传 loader 固件 ...");
     }
-    log("[4/5] 上传 loader 固件 ...");
     push_file(&mut tn, ip, "zxloader", &loader_data, &log)?;
 
-    if !model.model_token.is_empty() {
-        // 机型复核: zxtools model 优先读 parameter tags 型号（失败再读 Linux 设备名），
-        // 与所选 profile 不一致/未识别则中止刷写。
-        let (mout, _) = tn.exec("chmod 755 /tmp/zxtools && /tmp/zxtools model", 20000)?;
-        for l in mout.lines() { if !l.trim().is_empty() { log(&format!("  {l}")); } }
-        if !mout.contains(model.model_token) {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied,
-                format!("机型复核失败: zxtools model 结果不含 {}，中止刷写", model.model_token)));
-        }
-    }
     log("[5/5] 执行刷入（flash-uboot）...");
     let cmd = format!("chmod 755 /tmp/zxtools && /tmp/zxtools flash-uboot --profile {profile} --image /tmp/zxloader --confirm FLASH");
     let (out, rc) = tn.exec(&cmd, 300_000)?;
