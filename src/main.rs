@@ -13,6 +13,7 @@ fn usage() -> ! {
     eprintln!(
         "{} - zx27913x U-Boot flash & backup tools (ZTE ZX279131/132/133)\n\
 \n\
+  zx27913x-uboot-tools model  # 机型识别：parameter tags 优先，其次 Linux 设备名\n\
   zx27913x-uboot-tools info   --profile <id>\n\
   zx27913x-uboot-tools check  --profile <id> [--allow-unknown]\n\
   zx27913x-uboot-tools backup --profile <id> --out <dir> [--only mtd0,mtd1,...]\n\
@@ -206,7 +207,7 @@ fn main() -> io::Result<()> {
             None => return Err(io::Error::new(io::ErrorKind::InvalidInput, "自动识别失败：读不到 /proc/mtd（请显式 --profile）")),
             Some(s) => match ubtools::detect::detect(s) {
                 Ok(v) => v,
-                Err(e) if cmd == "serve" => {
+                Err(e) if cmd == "serve" || cmd == "model" => {
                     detect_err = Some(e);
                     (&profiles::GENERIC, Vec::new())
                 }
@@ -224,6 +225,21 @@ fn main() -> io::Result<()> {
     };
     for n in &notes { println!("[W] {n}"); }
     match cmd.as_str() {
+        "model" | "identify" => {
+            match ubtools::detect::identify_by_name() {
+                Some(id) => println!(
+                    "型号 {}（来源：{}，归一化 {}）",
+                    id.model.trim(),
+                    id.source,
+                    ubtools::detect::model_token(&id.model)
+                ),
+                None => println!("未识别：读不到 parameter tags 与 Linux 设备名（仅只读备份可用）"),
+            }
+            println!("profile {} - {}", profile.id, profile.title);
+            if let Some(e) = &detect_err {
+                println!("说明: {e}");
+            }
+        }
         "info" | "check" => {
             let (mtd, parts) = ops::preflight(profile, args.allow_unknown, false)?;
             println!("profile {} - {}  [family {}]", profile.id, profile.title, profile.family);

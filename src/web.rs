@@ -564,7 +564,16 @@ const ZTE_SLOT_MAGIC: [u8; 16] = [
 ];
 const FIT_MAGIC: [u8; 4] = [0xd0, 0x0d, 0xfe, 0xed];
 
-fn validate_slot_image(img: &[u8], target: &UbootTarget) -> io::Result<()> {
+/// 镜像内是否带有机型标识（ASCII 大小写不敏感）。marker 为空 = 不校验。
+fn has_loader_marker(img: &[u8], marker: &str) -> bool {
+    if marker.is_empty() {
+        return true;
+    }
+    let n = marker.as_bytes();
+    img.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn validate_slot_image(img: &[u8], target: &UbootTarget, marker: &str) -> io::Result<()> {
     if img.len() < 0x1e4 || img.len() > target.max_bytes as usize {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -575,6 +584,12 @@ fn validate_slot_image(img: &[u8], target: &UbootTarget) -> io::Result<()> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "U-Boot 镜像不是 ZTE slot FIT（需要 0x99999999 头 + FIT d00dfeed@0x1e0）",
+        ));
+    }
+    if !has_loader_marker(img, marker) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("机型门控: U-Boot 镜像不含本机型标识 '{marker}'，拒绝刷写"),
         ));
     }
     Ok(())
@@ -787,6 +802,27 @@ pub fn flash_uboot_cli(profile: &'static Profile, image_path: &str, confirm: &st
     if confirm != "FLASH" {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing: pass --confirm FLASH"));
     }
+    // 机型门控: 当前设备识别出的机型必须与 --profile 一致；启用设备名识别的
+    // profile（SKD848 等）识别失败也拒绝（不允许凭分区签名硬刷兄弟机型）。
+    if let Ok(sys) = crate::detect::collect() {
+        match crate::detect::detect(&sys) {
+            Ok((det, _)) if det.id == profile.id => {}
+            Ok((det, _)) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("机型门控: 当前设备识别为 {}（{}），不是 --profile {}，拒绝刷写", det.id, det.title, profile.id),
+                ));
+            }
+            Err(e) => {
+                if !profile.model_names.is_empty() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("机型门控: 无法确认当前设备机型（{e}），拒绝刷写"),
+                    ));
+                }
+            }
+        }
+    }
     let uimg = std::fs::read(image_path)?;
     let log = Log::new();
     log.push(&format!("profile {} - {} 镜像 {} 字节", profile.id, profile.title, uimg.len()));
@@ -804,7 +840,7 @@ pub fn flash_uboot_cli(profile: &'static Profile, image_path: &str, confirm: &st
             return Ok(log.take());
         }
     }
-    validate_slot_image(&uimg, target)?;
+    validate_slot_image(&uimg, target, profile.loader_marker)?;
     log.push(&format!("U-Boot 镜像校验通过（{} 字节：ZTE slot 0x99999999 + FIT → kernel 槽模式）", uimg.len()));
     do_flash_kernel_write(target, profile.bootimagenum.as_ref(), &uimg, &log)?;
     Ok(log.take())
@@ -954,8 +990,12 @@ fn do_flash_uboot_target(ctx: &Ctx, log: &Log) -> io::Result<()> {
             return do_flash_env_boot(ctx, &uimg, eb, log);
         }
     }
-    validate_slot_image(&uimg, target)?;
-    log.push(&format!("U-Boot 镜像校验通过（{} 字节：ZTE slot 0x99999999 + FIT → kernel 槽模式）", uimg.len()));
+    validate_slot_image(&uimg, target, ctx.profile.loader_marker)?;
+    log.push(&format!(
+        "U-Boot 镜像校验通过（{} 字节：ZTE slot 0x99999999 + FIT → kernel 槽模式{}）",
+        uimg.len(),
+        if ctx.profile.loader_marker.is_empty() { String::new() } else { format!("，机型标识 '{}' ✓", ctx.profile.loader_marker) }
+    ));
 
     // 可选：先写 mt7（others）镜像复写 BootImageNum
     if let (Some(spec), Ok(data)) = (spec, std::fs::read(stage_path(ctx, "mt7.bin"))) {
@@ -1077,6 +1117,18 @@ mod tests {
         let hint = flash_hint(p);
         assert!(hint.contains("0x320000"), "hint={hint}");
         assert!(hint.contains("0x280000"), "hint={hint}");
+    }
+
+    #[test]
+    fn slot_image_marker_gate() {
+        let p = crate::profiles::get("skd848").unwrap();
+        let t = p.uboot_target.as_ref().unwrap();
+        let mut img = vec![0u8; 0x200];
+        img[..16].copy_from_slice(&ZTE_SLOT_MAGIC);
+        img[0x1e0..0x1e4].copy_from_slice(&FIT_MAGIC);
+        assert!(validate_slot_image(&img, t, p.loader_marker).is_err());
+        img.extend_from_slice(b"SKD848 loader");
+        assert!(validate_slot_image(&img, t, p.loader_marker).is_ok());
     }
 
     #[test]

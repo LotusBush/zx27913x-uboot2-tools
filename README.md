@@ -16,10 +16,14 @@ ZTE ZX279131/132/133（ZX27913x）**原厂固件 Linux 下免拆机**备份分�
 |---|---|---|---|---|
 | ZXHN SG350H (ZX279133) | `sg350h` | `sg350h_loader_env.bin`（公开 env 模式）/ `sg350h_loader_slot.bin`（kernel 槽，自用） | legacy uImage → env 引导模式；ZTE slot → kernel 槽模式 | ✅ 实机验证 |
 | ZXHN G7615V1 (ZX279132) | `g7615v1` | `g7615_loader.uImage` | legacy uImage → env 模板模式（others 0x320000 + env 0x280000 整块模板） | ✅ 实机验证（2026-12-23） |
-| SK-D848 (ZX279131) | `skd848` | — | 未适配（仅识别/备份） | 备份可用 |
+| SK-D848 (ZX279131) | `skd848` | `skd848_loader_slot.bin` | kernel 槽模式（ZTE slot + FIT → kernel0 前 2 MiB） | ✅ 实机验证；按 **parameter tags TAGH0201 型号**（失败再读 Linux 设备名）识别 |
 | 未识别设备 | `generic` | — | 未适配 | 仅备份 |
 
 工具是通用的：**发布包不打包任何机型的 loader**；loader 从 `zx27913x-uboot2` 发布页获取。
+
+> 已知问题（待补）：SG350H / G7615V1 仍是按分区签名识别，兄弟机型分区结构完全一样时会误判；按设备名（parameter tags / Linux model）识别的改造只接入了 SKD848，后面补。
+>
+> SKD848 的刷写门控：`flash-uboot` 先核对自动识别机型与 `--profile` 一致；kernel 槽镜像还必须含 `SKD848 loader` 标识（防止把兄弟机型 loader 刷进来）。
 
 ## 组件
 
@@ -72,6 +76,7 @@ G7615V1 细节（含原厂 Linux 的坑：mtdblock 写 EPERM → 走 mtdchar、m
 
 ```text
 zx27913x-uboot-tools                              # 裸执行 = 自动识别 + serve（web 3333）
+zx27913x-uboot-tools model                        # 机型识别：parameter tags 优先，其次 Linux 设备名
 zx27913x-uboot-tools sysinfo                      # 识别结果、实测分区表（offset/size）
 zx27913x-uboot-tools info    [--profile id]       # 分区/受保护区域状态（只读）
 zx27913x-uboot-tools probe                        # mtd 字符/块节点与 flags（只读）

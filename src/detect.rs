@@ -154,20 +154,226 @@ fn stage1_known(p: &Profile) -> bool {
     }
 }
 
+/* ---------------- 设备名识别（创维/兄弟机型） ----------------
+ * parameter tags 分区 JFFS2 的 paramtag 是 TAGH0201 结构：
+ *   "TAGH0201" + 12 字节头（4 zero + CRC32 + 总长）后接条目；
+ *   条目 = u16 tag + u16 vlen + u16 vlen(重复) + value(vlen) + 4 字节对齐填充。
+ * 创维(SKYW)子方案：2183 = 型号（如 "SK-D848"）；516/32774 = 备用型号。
+ * 读取优先级：parameter tags 分区 → Linux 设备名（device-tree model/compatible、
+ * /tmp/sysinfo/model）。两者都读不到就是未识别，不再靠分区签名猜机型。 */
+
+/// 归一化机型名：大写 ASCII 字母数字（"SK-D848" / "SKD848 (ZX279131)" → "SKD848"）。
+pub fn normalize_model(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+/// 从设备名字符串取机型 token："SKD848 (ZX279131)" → "SKD848"；
+/// "zte,skd848" → "SKD848"；"SK-D848" → "SKD848"。
+pub fn model_token(raw: &str) -> String {
+    let s = raw.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    let tail = s.rsplit(',').next().unwrap_or(s);
+    let head = tail.split('(').next().unwrap_or(tail).trim();
+    normalize_model(head.split_whitespace().next().unwrap_or(head))
+}
+
+fn tagh_valid_hdr(buf: &[u8], pos: usize) -> bool {
+    if pos + 6 > buf.len() {
+        return false;
+    }
+    let t = u16::from_le_bytes([buf[pos], buf[pos + 1]]);
+    let l = u16::from_le_bytes([buf[pos + 2], buf[pos + 3]]);
+    let m = u16::from_le_bytes([buf[pos + 4], buf[pos + 5]]);
+    t > 0 && t < 65535 && l > 0 && l <= 256 && l == m && pos + 6 + l as usize <= buf.len()
+}
+
+fn tagh_copy_ascii(src: &[u8], allow_space: bool) -> String {
+    let mut o = String::new();
+    for &c in src {
+        if c == 0 {
+            break;
+        }
+        if (allow_space && (32..=126).contains(&c)) || (!allow_space && (33..=126).contains(&c)) {
+            o.push(c as char);
+        }
+    }
+    o.trim().to_string()
+}
+
+/// 解析 TAGH0201 paramtag 内容 / 原始分区，返回出厂型号字符串。
+pub fn parse_paramtag_model(buf: &[u8]) -> Option<String> {
+    let magic = b"TAGH0201";
+    let mut pos: Option<usize> = None;
+    let mut i = 0usize;
+    while i + 20 <= buf.len() {
+        if &buf[i..i + 8] == magic {
+            pos = Some(i + 20);
+        }
+        i += 1;
+    }
+    let mut cur = pos?;
+    let mut model_alt = String::new();
+    let mut model_2183 = String::new();
+    let mut vendor = String::new();
+    let mut sn = String::new();
+    while cur + 6 <= buf.len() {
+        if !tagh_valid_hdr(buf, cur) {
+            let mut ok = false;
+            for skip in 1..=3usize {
+                if tagh_valid_hdr(buf, cur + skip) {
+                    cur += skip;
+                    ok = true;
+                    break;
+                }
+            }
+            if !ok {
+                break;
+            }
+        }
+        let tag = u16::from_le_bytes([buf[cur], buf[cur + 1]]);
+        let vlen = u16::from_le_bytes([buf[cur + 2], buf[cur + 3]]) as usize;
+        let val = &buf[cur + 6..cur + 6 + vlen];
+        match tag {
+            2183 => model_2183 = tagh_copy_ascii(val, true),
+            516 | 32774 => model_alt = tagh_copy_ascii(val, true),
+            2176 => vendor = tagh_copy_ascii(val, false),
+            512 => sn = tagh_copy_ascii(val, false),
+            _ => {}
+        }
+        cur += 6 + vlen;
+    }
+    if !model_alt.is_empty() {
+        return Some(model_alt);
+    }
+    if !model_2183.is_empty() {
+        // 创维子方案 2183 = 型号；ZTE 方案 2183 是 FirstUseDate/PSK，不能当型号。
+        let sky = vendor.eq_ignore_ascii_case("SKYW")
+            || sn.to_ascii_uppercase().starts_with("SKYW");
+        if sky || vendor.is_empty() {
+            return Some(model_2183);
+        }
+    }
+    None
+}
+
+/// 从 parameter tags 分区读出厂型号（原厂 / ZWRT / PonWrt 都保留该分区）。
+pub fn paramtag_model() -> Option<String> {
+    let parts = mtd::discover().ok()?;
+    let p = parts
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case("parameter tags"))
+        .or_else(|| parts.iter().find(|p| p.offset == Some(0x4800000) && p.size == 0x400000))?;
+    let buf = mtd::read_by_name(&p.name, 0, p.size as usize).ok()?;
+    parse_paramtag_model(&buf)
+}
+
+/// Linux 设备名（device-tree model/compatible、/tmp/sysinfo/model）。
+pub fn linux_model() -> Option<String> {
+    for path in [
+        "/proc/device-tree/model",
+        "/sys/firmware/devicetree/base/model",
+        "/tmp/sysinfo/model",
+    ] {
+        if let Ok(raw) = std::fs::read(path) {
+            let s = String::from_utf8_lossy(&raw).to_string();
+            if !model_token(&s).is_empty() {
+                return Some(s.trim_matches('\0').trim().to_string());
+            }
+        }
+    }
+    for path in [
+        "/proc/device-tree/compatible",
+        "/sys/firmware/devicetree/base/compatible",
+    ] {
+        if let Ok(raw) = std::fs::read(path) {
+            for entry in raw.split(|b| *b == 0) {
+                if entry.is_empty() {
+                    continue;
+                }
+                let s = String::from_utf8_lossy(entry).to_string();
+                if s.contains(',') && !model_token(&s).is_empty() {
+                    return Some(s);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub struct NameIdentity {
+    pub model: String,
+    pub source: &'static str,
+}
+
+/// 设备机型名：parameter tags 优先，失败再读 Linux 设备名；都失败返回 None。
+pub fn identify_by_name() -> Option<NameIdentity> {
+    if let Some(m) = paramtag_model() {
+        if !model_token(&m).is_empty() {
+            return Some(NameIdentity { model: m, source: "parameter tags" });
+        }
+    }
+    if let Some(m) = linux_model() {
+        if !model_token(&m).is_empty() {
+            return Some(NameIdentity { model: m, source: "Linux 设备名" });
+        }
+    }
+    None
+}
+
 /// The answer must be unique. No guess on ties.
 pub fn detect(info: &SysInfo) -> Result<(&'static Profile, Vec<String>), String> {
     let erase = info.partitions.first().map(|(_, _, _, e)| *e).unwrap_or(0);
+    let named = identify_by_name();
+
+    // 1) 设备名识别：启用 model_names 的 profile（SKD848 等创维系列）只认设备名，
+    //    兄弟机型分区结构完全一样也能区分。
+    if let Some(id) = &named {
+        let norm = model_token(&id.model);
+        let matches: Vec<&'static Profile> = profiles::all()
+            .iter()
+            .map(|(_, p)| *p)
+            .filter(|p| p.model_names.iter().any(|n| normalize_model(n) == norm))
+            .collect();
+        if matches.len() == 1 {
+            let p = matches[0];
+            let mut notes = vec![format!("设备型号 {}（来源：{}）", id.model.trim(), id.source)];
+            if p.erase_bytes != erase || !signature_matches(p, info) {
+                notes.push("分区结构与 profile 基线不一致，写入前请核对".to_string());
+            }
+            if !p.kernel_release.is_empty() && info.kernel != p.kernel_release {
+                notes.push(format!(
+                    "内核实测 {}，profile 基线 {}（工具只用 4.1 通用接口，不影响读写）",
+                    info.kernel, p.kernel_release
+                ));
+            }
+            return Ok((p, notes));
+        }
+        if matches.len() > 1 {
+            return Err(format!("设备型号 {} 同时匹配多个 profile，无法消歧", id.model.trim()));
+        }
+    }
+
+    // 2) 分区签名识别：仅用于尚未启用设备名识别的 profile（SG350H / G7615V1）。
     let candidates: Vec<&'static Profile> = profiles::all()
         .iter()
         .map(|(_, p)| *p)
+        .filter(|p| p.model_names.is_empty())
         .filter(|p| p.erase_bytes == erase && signature_matches(p, info) && bootimagenum_present(p))
         .collect();
 
     if candidates.is_empty() {
+        if let Some(id) = &named {
+            return Err(format!(
+                "设备型号 {}（来源：{}）未适配，当前工具仅支持只读备份",
+                id.model.trim(), id.source
+            ));
+        }
         let hits: Vec<&'static Profile> = profiles::all()
             .iter()
             .map(|(_, p)| *p)
-            .filter(|p| stage1_known(p))
+            .filter(|p| p.model_names.is_empty() && stage1_known(p))
             .collect();
         if hits.len() == 1 {
             return Ok((
@@ -176,7 +382,7 @@ pub fn detect(info: &SysInfo) -> Result<(&'static Profile, Vec<String>), String>
             ));
         }
         return Err(format!(
-            "无法识别机型：分区签名与 stage1 指纹均无唯一匹配（分区 {} 个，内核 {}）",
+            "无法识别机型：读不到设备型号（parameter tags / Linux 设备名），分区签名也无匹配（分区 {} 个，内核 {}）",
             info.partitions.len(),
             info.kernel
         ));
@@ -314,6 +520,47 @@ mod tests {
         let info = info_with(parts, "4.19.135");
         assert!(signature_matches(skd, &info));
         assert!(!signature_matches(crate::profiles::get("sg350h").unwrap(), &info));
+    }
+
+    /// 构造一个 TAGH0201 paramtag 缓冲区（含 2183 型号与 2176 vendor）。
+    fn paramtag_buf(model: &str, vendor: &str) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"TAGH0201");
+        b.extend_from_slice(&[0u8; 12]);
+        for (tag, val) in [(2176u16, vendor), (2183u16, model)] {
+            let v = val.as_bytes();
+            b.extend_from_slice(&tag.to_le_bytes());
+            b.extend_from_slice(&(v.len() as u16).to_le_bytes());
+            b.extend_from_slice(&(v.len() as u16).to_le_bytes());
+            b.extend_from_slice(v);
+            while b.len() % 4 != 0 {
+                b.push(0);
+            }
+        }
+        b
+    }
+
+    #[test]
+    fn paramtag_model_parses_skyworth_name() {
+        let b = paramtag_buf("SK-D848", "SKYW");
+        assert_eq!(parse_paramtag_model(&b).as_deref(), Some("SK-D848"));
+        assert_eq!(model_token("SK-D848"), "SKD848");
+        assert_eq!(model_token("SKD848 (ZX279131)"), "SKD848");
+        assert_eq!(model_token("zte,skd848"), "SKD848");
+        assert_eq!(model_token("SK-D849"), "SKD849");
+    }
+
+    #[test]
+    fn paramtag_model_rejects_non_skyworth_2183() {
+        let b = paramtag_buf("2023-05-11", "ZTEG");
+        assert_eq!(parse_paramtag_model(&b), None);
+    }
+
+    #[test]
+    fn model_names_gate_identifies_skd848_only() {
+        let skd = crate::profiles::get("skd848").unwrap();
+        assert!(skd.model_names.iter().any(|n| normalize_model(n) == model_token("SK-D848")));
+        assert!(!skd.model_names.iter().any(|n| normalize_model(n) == model_token("SK-D849")));
     }
 
     #[test]

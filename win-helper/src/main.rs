@@ -496,11 +496,34 @@ fn parse_mtd(output: &str) -> Vec<(u32, String, u64)> {
 struct WinModel {
     profile: &'static str,
     title: &'static str,
+    /// 设备型号名（归一化大写字母数字，如 "SKD848"）。非空 = 按设备名识别
+    /// （parameter tags / Linux 设备名），兄弟机型分区结构相同也能区分。
+    model_token: &'static str,
     /// ZTE third-party fixed `su` privilege password for this model.
     priv_pass: &'static str,
     /// Loader filename candidates in the exe directory, in priority order.
     loader_files: &'static [&'static str],
     detect: fn(&str, &[(u32, String, u64)]) -> bool,
+}
+
+/// 归一化机型名：大写 ASCII 字母数字（"SK-D848" / "SKD848 (ZX279131)" → "SKD848"）。
+fn norm_model_token(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
+}
+
+/// 从 probe 输出的 ===MODEL=== 段提取设备名 token（每行/每个词归一化）。
+fn probe_model_tokens(probe: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some((_, rest)) = probe.split_once("===MODEL===") else { return out };
+    for line in rest.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with("Linux ") || t.contains("===CMD===") { continue; }
+        for tok in t.split(|c: char| c.is_whitespace() || c == '(' || c == ')' || c == ',') {
+            let n = norm_model_token(tok);
+            if n.len() >= 4 && !out.contains(&n) { out.push(n); }
+        }
+    }
+    out
 }
 
 fn detect_sg350h(_probe: &str, parts: &[(u32, String, u64)]) -> bool {
@@ -518,19 +541,16 @@ fn detect_g7615v1(probe: &str, parts: &[(u32, String, u64)]) -> bool {
         || (low.contains("g7615") && has("dbus", 0x200000))
 }
 
-fn detect_skd848(_probe: &str, parts: &[(u32, String, u64)]) -> bool {
-    let has = |name: &str, size: u64| parts.iter().any(|(_, n, s)| n == name && *s == size);
-    // SKD848 factory layout: awifi 4 MiB (not GN25L95_datas 1 MiB on SG350H),
-    // parameter tags 4 MiB, others 6 MiB, kernel1 32 MiB, kernel0 32 MiB.
-    has("awifi", 0x400000) && has("others", 0x600000)
-        && has("parameter tags", 0x400000)
-        && has("kernel0", 0x2000000) && has("kernel1", 0x2000000)
+fn detect_skd848(probe: &str, _parts: &[(u32, String, u64)]) -> bool {
+    // 创维系列按设备名识别（兄弟机型分区结构完全一样，不能用分区签名）。
+    probe_model_tokens(probe).iter().any(|t| t == "SKD848")
 }
 
 const MODELS: &[WinModel] = &[
     WinModel {
         profile: "sg350h",
         title: "SG350H (ZX279133)",
+        model_token: "",
         priv_pass: "aDm8H%MdA",
         loader_files: &["sg350h_loader_env.bin", "sg350h_loader_slot.bin", "sg350h_loader.bin", "loader.uImage"],
         detect: detect_sg350h,
@@ -538,6 +558,7 @@ const MODELS: &[WinModel] = &[
     WinModel {
         profile: "g7615v1",
         title: "G7615V1 (ZX279132)",
+        model_token: "",
         priv_pass: "",
         loader_files: &["g7615_loader.uImage", "g7615_loader.bin", "g7615_loader_env.bin", "loader.uImage"],
         detect: detect_g7615v1,
@@ -545,6 +566,7 @@ const MODELS: &[WinModel] = &[
     WinModel {
         profile: "skd848",
         title: "SKD848 (ZX279131)",
+        model_token: "SKD848",
         priv_pass: "aDm8H%MdA",
         loader_files: &["skd848_loader_slot.bin", "skd848_loader.bin", "loader.uImage"],
         detect: detect_skd848,
@@ -552,7 +574,13 @@ const MODELS: &[WinModel] = &[
 ];
 
 fn detect_model(probe: &str, parts: &[(u32, String, u64)]) -> Option<&'static WinModel> {
-    MODELS.iter().find(|m| (m.detect)(probe, parts))
+    // 1) 设备名识别（probe 的 Linux 设备名；paramtag 在提权后用 zxtools model 复核）
+    let toks = probe_model_tokens(probe);
+    if let Some(m) = MODELS.iter().find(|m| !m.model_token.is_empty() && toks.iter().any(|t| t == m.model_token)) {
+        return Some(m);
+    }
+    // 2) 旧的分区签名识别（仅用于未启用设备名识别的机型）
+    MODELS.iter().find(|m| m.model_token.is_empty() && (m.detect)(probe, parts))
 }
 
 fn model_names() -> String {
@@ -744,6 +772,16 @@ fn run_flash(hwnd: HWND, ip: &str, port: u16, user: &str, pass: &str, do_backup:
     log("[4/5] 上传 loader 固件 ...");
     push_file(&mut tn, ip, "zxloader", &loader_data, &log)?;
 
+    if !model.model_token.is_empty() {
+        // 机型复核: zxtools model 优先读 parameter tags 型号（失败再读 Linux 设备名），
+        // 与所选 profile 不一致/未识别则中止刷写。
+        let (mout, _) = tn.exec("chmod 755 /tmp/zxtools && /tmp/zxtools model", 20000)?;
+        for l in mout.lines() { if !l.trim().is_empty() { log(&format!("  {l}")); } }
+        if !mout.contains(model.model_token) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied,
+                format!("机型复核失败: zxtools model 结果不含 {}，中止刷写", model.model_token)));
+        }
+    }
     log("[5/5] 执行刷入（flash-uboot）...");
     let cmd = format!("chmod 755 /tmp/zxtools && /tmp/zxtools flash-uboot --profile {profile} --image /tmp/zxloader --confirm FLASH");
     let (out, rc) = tn.exec(&cmd, 300_000)?;

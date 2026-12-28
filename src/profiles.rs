@@ -58,6 +58,13 @@ pub struct Profile {
     /// Vendor kernel release this profile was measured on. The family spans
     /// 4.1.25+ (ZX279131) to 4.19.136 (ZX279133), so writes demand a match.
     pub kernel_release: &'static str,
+    /// 设备型号名（parameter tags TAGH0201 tag 2183 / Linux 设备名，归一化为大写
+    /// ASCII 字母数字，例 "SK-D848" → "SKD848"）。非空 = 该机型按设备名识别
+    /// （兄弟机型分区结构相同也能区分）；空 = 沿用旧的分区签名识别。
+    pub model_names: &'static [&'static str],
+    /// 上传的 loader 镜像必须包含的标识字符串（FIT description / uImage name）。
+    /// 空 = 不校验。
+    pub loader_marker: &'static str,
 }
 
 /// 按机型决定的 U-Boot 写入目标（原厂分区编号/名称）。
@@ -169,6 +176,10 @@ pub const SG350H: Profile = Profile {
     // 同一组保留分区跨固件版本：原厂 4.19.136 / ZWRT 官方 7.3.x / 自编 7.3.7 都认，
     // 不锁定单个内核 release（内核实测值仍显示在顶栏）。
     kernel_release: "",
+    // TODO(已知问题): 兄弟机型分区结构完全一样时签名识别会误判；按设备名识别
+    // (paramtag 2183 / Linux model) 暂未接入，后面补。
+    model_names: &[],
+    loader_marker: "",
 };
 
 /// 未适配机型的通用 profile：程序照常启动、备份/查看可用，刷 U-Boot 页面显示「未适配」。
@@ -195,6 +206,8 @@ pub const GENERIC: Profile = Profile {
     mtd_signature: &[],
     phys_features: &[],
     kernel_release: "",
+    model_names: &[],
+    loader_marker: "",
 };
 
 pub const G7615V1: Profile = Profile {
@@ -227,6 +240,9 @@ pub const G7615V1: Profile = Profile {
     phys_features: &[],
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x300000), ("others", 0x200000), ("parameter tags", 0x400000), ("wlan", 0x400000), ("usercfg", 0x800000), ("framework", 0x1000000), ("framework1", 0x1000000), ("dbus", 0x200000), ("kernel1", 0x3000000), ("kernel2", 0x3000000), ("plugin_data", 0x6800000), ("rootfs1", 0x2420000), ("rootfs2", 0x2ac0000)], // live sysinfo 2026-12-08
     kernel_release: "4.19.136", // live sysinfo 2026-12-08 (was 4.19.135)
+    // TODO(已知问题): 兄弟机型签名相同会误判；按设备名识别暂未接入，后面补。
+    model_names: &[],
+    loader_marker: "",
 };
 
  
@@ -263,6 +279,11 @@ pub const SKD848: Profile = Profile {
     mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp", 0x200000), ("osgi", 0x1e00000), ("plugin_data", 0x6000000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("awifi", 0x400000)],
     // SKD848 factory kernel is 4.1.25+ (verified on device 2026-12-25), not 4.19.x.
     kernel_release: "4.1.25",
+    // 创维系列按设备名识别：parameter tags TAGH0201 tag 2183 = "SK-D848"，
+    // Linux 设备名 = "SKD848 (ZX279131)"；归一化后都是 SKD848。
+    // 兄弟机型（SK-D849 等）分区结构完全一样，只有设备名不同。
+    model_names: &["SKD848"],
+    loader_marker: "SKD848 loader",
 };
 
 pub fn all() -> &'static [(&'static str, &'static Profile)] {
