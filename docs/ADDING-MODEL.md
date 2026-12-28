@@ -76,4 +76,5 @@ cargo build --release --target x86_64-pc-windows-gnu --manifest-path win-helper/
 | `sg350h` | 保留分区物理地址+大小（boot@0 2M、kernel1@0x2200000 32M、others@0x4200000 6M、parameter tags@0x4800000 4M、GN25L95@0xff00000 1M） | `uboot_target` 0x200000/2M + BootImageNum 归零 | `env_boot` others 0x4300000 1M + mtd1 0x180000 env bootcmd | `aDm8H%MdA` |
 | `g7615v1` | mtd 签名（u-boot 3M / others 2M / kernel1 48M / dbus 2M…） | 无 | env 模板模式：`src/env_tmpl_install.rs` 独立表（legacy uImage → others 0x320000/1.9M + u-boot 0x280000 env 128K 整块模板） | （未登记；原厂 Telnet 以 root 登录） |
 | `skd848` | 保留分区物理地址+大小（boot@0 2M、kernel1@0x2200000 32M、others@0x4200000 6M、parameter tags@0x4800000 4M、awifi@0xfc00000 4M） | `uboot_target` 0x200000/2M + BootImageNum 归零 | 无（env 模式不可行） | `aDm8H%MdA` |
+| `skd849` | 设备名 `SK-D849`（parameter tags TAGH0201 tag 2183；失败再读 Linux model）；保留分区物理地址+大小同 SKD848 | `uboot_target` 0x200000/2M + BootImageNum 归零 + `SKD849 loader` 门控 | 无 | `aDm8H%MdA` |
 | `generic` | 兜底（仅备份） | - | - | - |

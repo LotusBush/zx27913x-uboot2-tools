@@ -17,14 +17,14 @@ ZTE ZX279131/132/133（ZX27913x）**原厂固件 Linux 下免拆机**备份分�
 | ZXHN SG350H (ZX279133) | `sg350h` | `sg350h_loader_env.bin`（公开 env 模式）/ `sg350h_loader_slot.bin`（kernel 槽，自用） | legacy uImage → env 引导模式；ZTE slot → kernel 槽模式 | ✅ 实机验证 |
 | ZXHN G7615V1 (ZX279132) | `g7615v1` | `g7615_loader.uImage` | legacy uImage → env 模板模式（others 0x320000 + env 0x280000 整块模板） | ✅ 实机验证（2026-12-23） |
 | SK-D848 (ZX279131) | `skd848` | `skd848_loader_slot.bin` | kernel 槽模式（ZTE slot + FIT → kernel0 前 2 MiB） | ✅ 实机验证；按 **parameter tags TAGH0201 型号**（失败再读 Linux 设备名）识别 |
-| SK-D849 (ZX279131) | `skd849` | `skd849_loader_slot.bin` | kernel 槽模式（ZTE slot + FIT → kernel0 前 2 MiB） | 初版（2026-12-28，未实机验证）；按 parameter tags 型号识别 |
+| SK-D849 (ZX279131) | `skd849` | `skd849_loader_slot.bin` | kernel 槽模式（ZTE slot + FIT → kernel0 前 2 MiB） | 初版（2026-12-28）；按 parameter tags 型号（`SK-D849`）识别；loader 待实机验证 |
 | 未识别设备 | `generic` | — | 未适配 | 仅备份 |
 
 工具是通用的：**发布包不打包任何机型的 loader**；loader 从 `zx27913x-uboot2` 发布页获取。
 
-> 已知问题（待补）：SG350H / G7615V1 仍是按分区签名识别，兄弟机型分区结构完全一样时会误判；按设备名（parameter tags / Linux model）识别的改造只接入了 SKD848，后面补。
+> 已知问题（待补）：SG350H / G7615V1 仍是按分区签名识别，兄弟机型分区结构完全一样时会误判；按设备名（parameter tags / Linux model）识别的改造已接入 SKD848 / SKD849，SG350H / G7615V1 后面补。
 >
-> SKD848 的刷写门控：`flash-uboot` 先核对自动识别机型与 `--profile` 一致；kernel 槽镜像还必须含 `SKD848 loader` 标识（防止把兄弟机型 loader 刷进来）。
+> SKD848 / SKD849 的刷写门控：`flash-uboot` 先核对自动识别机型与 `--profile` 一致；kernel 槽镜像还必须含对应机型标识（`SKD848 loader` / `SKD849 loader`），防止把兄弟机型 loader 刷进来。
 
 ## 组件
 
@@ -47,7 +47,7 @@ ZTE ZX279131/132/133（ZX27913x）**原厂固件 Linux 下免拆机**备份分�
    - **② 刷入 U-Boot**：上传对应机型的 loader 镜像 → 输入确认词 `FLASH` → 开始刷写。
      - SG350H：按镜像头自动判断 kernel 槽 / env 引导模式。
      - G7615V1：只显示一个上传框（`uboot.bin`），走 env 模板模式。
-     - 未适配机型（`generic`/`skd848`）此页明确提示未适配，只能备份。
+     - 未适配机型（`generic`）此页明确提示未适配，只能备份。
 
 > 页面内嵌在二进制里：**换新版工具后需要重启设备上的 `serve` 进程**页面才会更新。
 
@@ -91,9 +91,9 @@ zx27913x-uboot-tools flash   --confirm FLASH --base <boot备份> [--stage2 ...] 
 zx27913x-uboot-tools pack    --model <id> --stage2 <raw.bin> --out <packed.bin>
 ```
 
-`--profile` 可选，不传时自动识别。可用 profile：`sg350h`、`g7615v1`、`skd848`、`generic`。
+`--profile` 可选，不传时自动识别。可用 profile：`sg350h`、`g7615v1`、`skd848`、`skd849`、`generic`。
 
-`flash-uboot` 按 profile 分派：`sg350h` 走 `uboot_target`/`env_boot` 字段（按镜像头自动判断模式）；
+`flash-uboot` 按 profile 分派：`sg350h` 走 `uboot_target`/`env_boot` 字段（按镜像头自动判断模式）；`skd848`/`skd849` 走 `uboot_target`/`bootimagenum`（kernel 槽模式）；
 `g7615v1` 走 `src/env_tmpl_install.rs` 独立表（env 模板模式）。
 
 ## 构建
@@ -104,8 +104,8 @@ cargo test --lib
 cargo build --release --target aarch64-unknown-linux-musl
 
 # Windows 助手（交叉编译，需本地 mingw 链接器）
-PATH=/home/work/toolchains/mingw64/usr/bin:$PATH \
-CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=/home/work/toolchains/mingw64/usr/bin/x86_64-w64-mingw32-gcc \
+PATH=/home/work/tools/mingw64/usr/bin:$PATH \
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=/home/work/tools/mingw64/usr/bin/x86_64-w64-mingw32-gcc-posix \
 cargo build --release --target x86_64-pc-windows-gnu --manifest-path win-helper/Cargo.toml
 ```
 
@@ -118,7 +118,7 @@ cargo build --release --target x86_64-pc-windows-gnu --manifest-path win-helper/
 src/main.rs              入口/子命令
 src/web.rs               Web UI + 刷 U-Boot 流程（上传/校验/各机型模式/擦写读回）
 src/detect.rs            机型识别（物理地址特征 + BootImageNum 内容 + mtd 签名）
-src/profiles.rs          机型 profile 表（SG350H/G7615V1/SKD848/GENERIC 识别与 SG350H 刷写字段）
+src/profiles.rs          机型 profile 表（SG350H/G7615V1/SKD848/SKD849/GENERIC 识别与刷写字段）
 src/env_tmpl_install.rs  env 模板模式独立机型表（G7615V1：loader 槽 + env 模板，含 809B 模板）
 src/mtd.rs               通用 MTD 读写（/proc/mtd、/sys/class/mtd、/dev/mtdN、/dev/mtdblockN；mtdchar 回退）
 src/ops.rs               备份/区域写入/校验
@@ -132,6 +132,7 @@ win-helper/              Windows 单文件 GUI 助手（Rust/Win32）
 
 ## 版本
 
+- **v1.3.13**（2026-12-28）：新增 SKD849（SK-D849 / ZX279131）profile 与 Windows 助手机型条目（按设备名 `SKD849` 识别，kernel 槽模式同 SKD848）；补 docs 与单元测试。
 - **v1.3.12**（2026-12-23）：修复 G7615 `readback mismatch`——写入走 `/dev/mtdN` 字符节点时读回也用字符节点（mtdblock 页缓存不感知 char 写入）；env 读回同理。
 - **v1.3.10**（2026-12-23）：G7615 `/dev/mtdblockN` 写 EPERM 时自动改用 `/dev/mtdN` 字符节点写；分区写入仍被拒时回退 `mtd0 whole` 绝对地址；打开/擦除/写入错误带上下文。
 - **v1.3.9**（2026-12-23）：`Mtd::open` 错误带路径/分区/flags；mtdblock O_RDWR 被拒时回退 mtdchar；只读分区回退 mtd0 whole。

@@ -15,6 +15,7 @@
 | ZTE ZXHN SG350H (ZX279133) | `sg350h` | 5 项保留分区物理地址+大小 + others 开头 `BootImageNum=` | ✅ Web / Windows 助手 | ✅ kernel 槽 / env 引导 双模式（实机验证） |
 | ZTE ZXHN G7615V1 (ZX279132) | `g7615v1` | 原厂 mtd 分区名+大小签名 | ✅ Web / Windows 助手 | ✅ env 模板模式（2026-12-23 实机验证） |
 | SK-D848 (ZX279131) | `skd848` | 5 项保留分区物理地址+大小（boot@0 2M、kernel1@0x2200000 32M、others@0x4200000 6M、parameter tags@0x4800000 4M、awifi@0xfc00000 4M） | ✅ Web / Windows 助手 | ✅ kernel 槽模式（2026-12-25 完成工具适配；loader 见 zx27913x-uboot2 发布页） |
+| SK-D849 (ZX279131) | `skd849` | 5 项保留分区物理地址+大小（同 SK-D848：boot@0 2M、kernel1@0x2200000 32M、others@0x4200000 6M、parameter tags@0x4800000 4M、awifi@0xfc00000 4M） | ✅ Web / Windows 助手（工具侧） | ✅ kernel 槽模式（2026-12-28 完成工具适配；loader 待实机验证） |
 | 未识别设备 | `generic` | 兜底 | ✅ | ❌ |
 
 ---
@@ -79,10 +80,6 @@ env 模式前提：Linux 下 `others` 与 `boot` env 区可写。ZWRT 官方 DTS
 
 `zx27913x-uboot2` 发布页的 `g7615_loader.uImage`（111012 B，SHA256 `f7af50305a7c928e6e23d6d779d7303428ba3efadddbf9150fae2473d277c4ad`）；改名为 `g7615_loader.uImage` 放进 Windows 助手同目录即可。
 
-## SKD848 (ZX279131)
-
-仅 profile 识别与备份可用；刷入未适配（布局取证见 `history/SKD848-LAYOUT.md`）。其骨架与 SG350H 同构（2 MiB boot / 32 MiB kernel0、kernel1 / 6 MiB others / env@0x180000），将来适配时按 `ADDING-MODEL.md` 追加即可。
-
 ## generic（未识别机型）
 
 兜底 profile：随机型识别失败（如 `serve` 无 /proc/mtd）时用于开放备份页；`flash_form == "unadapted"`，任何刷入都在入口被拒绝，只读操作不受影响。
@@ -109,3 +106,32 @@ env 模式前提：Linux 下 `others` 与 `boot` env 区可写。ZWRT 官方 DTS
 - 写入：物理 **0x200000** 起 2 MiB（kernel0 / mt3），0xFF 补齐，逐块读回校验
 - 写前核对 `others`(mt7，物理 0x4200000，分区内偏移 **0x0**) 的 `BootImageNum=`；不为 `0x00000000` 时原地改写为 0 并读回复核
 - Windows 助手：独立 `detect_skd848` + `WinModel` 追加项，特权密码 `aDm8H%MdA`，loader 候选 `skd848_loader_slot.bin` / `skd848_loader.bin` / `loader.uImage`
+
+## SKD849 (ZX279131)
+
+SK-D849 是 SK-D848 的兄弟机型：同 ZX279131、同 512 MiB DRAM、同分区布局，区别是 **256 MiB 并行 NAND**（Toshiba TC58NVG1S3H / ID `98 da 90 15`，SKD848 是 SPI-NAND）。**只走 kernel 槽模式**。
+
+### 识别（按设备名，不按分区签名）
+
+兄弟机型分区结构完全一样，不能用 5 项保留分区物理地址区分，按设备名识别：
+- 首选 parameter tags（TAGH0201 tag 2183 = `SK-D849`）；失败再读 Linux 设备名（含 `SKD849`）。
+- `model_names = ["SKD849"]`，归一化后匹配（`SK-D849` / `SKD849 (ZX279131)` / `zte,skd849` → `SKD849`）。
+- 数据取自原厂备份 `/home/work/zx21973x/temp/a_backup/skd849/backup/SKYWA88F4F6D/`：
+  u-boot 分区（mtd1）各区域 sha256 与 `src/profiles.rs` 中的 `factory_sha256` 一致。
+
+| 保留分区 | 物理地址 | 大小 |
+|---|---|---|
+| boot | 0x00000000 | 2 MiB |
+| kernel1 | 0x02200000 | 32 MiB |
+| others | 0x04200000 | 6 MiB |
+| parameter tags | 0x04800000 | 4 MiB |
+| awifi | 0x0fc00000 | 4 MiB |
+
+### 刷入（kernel 槽模式，`uboot_target` + `bootimagenum`）
+
+- 镜像：`skd849_loader_slot.bin`（ZTE slot 头 `0x99999999...` + FIT `d00dfeed@0x1e0`，≤ 2 MiB，可含 `SKD849 loader` 标识）
+- 写入：物理 **0x200000** 起 2 MiB（kernel0 / mt3），0xFF 补齐，逐块读回校验
+- 写前核对 `others`(mt7，物理 0x4200000，分区内偏移 **0x0**) 的 `BootImageNum=`；不为 `0x00000000` 时原地改写为 0 并读回复核
+- loader 机身标识门控：`SKD849 loader`（用 `SKD848 loader` 会拒绝）
+- Windows 助手：独立 `detect_skd849` + `WinModel` 追加项，特权密码 `aDm8H%MdA`，loader 候选 `skd849_loader_slot.bin` / `skd849_loader.bin` / `loader.uImage`
+- 原厂 u-boot env `ethaddr=00:41:71:00:00:50`（u-boot 环境仅作记录，工具不改 env）

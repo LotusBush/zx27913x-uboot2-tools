@@ -572,4 +572,12 @@ mod tests {
         assert!(head.contains("内存 256 MiB"));
         assert!(head.contains("闪存 256 MiB"), "head={head}");
     }
+
+    #[test]
+    fn model_names_gate_identifies_skd849_only() {
+        let skd = crate::profiles::get("skd849").unwrap();
+        assert!(skd.model_names.iter().any(|n| normalize_model(n) == model_token("SK-D849")));
+        assert!(skd.model_names.iter().any(|n| normalize_model(n) == model_token("SKD849 (ZX279131)")));
+        assert!(!skd.model_names.iter().any(|n| normalize_model(n) == model_token("SK-D848")));
+    }
 }

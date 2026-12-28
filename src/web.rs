@@ -1180,4 +1180,36 @@ mod tests {
         assert!(!form.contains("data-upload"), "unadapted must not expose upload fields");
         assert!(g.uboot_target.is_none());
     }
+
+    #[test]
+    fn skd849_kernel_slot_contract_is_stable() {
+        let p = crate::profiles::get("skd849").unwrap();
+        assert_eq!(p.soc, "ZX279131");
+        assert_eq!(p.flash_form, "uboot");
+        assert_eq!(p.loader_marker, "SKD849 loader");
+        let t = p.uboot_target.expect("skd849 needs uboot_target");
+        assert_eq!(t.phys, 0x200000);
+        assert_eq!(t.max_bytes, 0x200000);
+        assert_eq!(t.partition, "kernel0");
+        let b = p.bootimagenum.expect("skd849 needs bootimagenum");
+        assert_eq!(b.phys, 0x4200000);
+        assert_eq!(b.size, 0x600000);
+        assert_eq!(b.offset, 0x0);
+        assert_eq!(b.required, 0);
+        assert!(p.env_boot.is_none());
+        assert_eq!(p.phys_features.len(), 5);
+        assert_eq!(p.kernel_release, "4.1.25");
+
+        // loader marker gate: SKD849 image accepted, SKD848 image rejected
+        let mut img = vec![0u8; 0x200];
+        img[..16].copy_from_slice(&ZTE_SLOT_MAGIC);
+        img[0x1e0..0x1e4].copy_from_slice(&FIT_MAGIC);
+        img.extend_from_slice(b"SKD848 loader");
+        assert!(validate_slot_image(&img, &t, p.loader_marker).is_err());
+        let mut img2 = vec![0u8; 0x200];
+        img2[..16].copy_from_slice(&ZTE_SLOT_MAGIC);
+        img2[0x1e0..0x1e4].copy_from_slice(&FIT_MAGIC);
+        img2.extend_from_slice(b"SKD849 loader");
+        assert!(validate_slot_image(&img2, &t, p.loader_marker).is_ok());
+    }
 }
