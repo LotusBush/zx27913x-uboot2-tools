@@ -17,6 +17,7 @@ ZTE ZX279131/132/133（ZX27913x）**原厂固件 Linux 下免拆机**备份分�
 | ZXHN SG350H (ZX279133) | `sg350h` | `sg350h_loader_env.bin`（公开 env 模式）/ `sg350h_loader_slot.bin`（kernel 槽，自用） | legacy uImage → env 引导模式；ZTE slot → kernel 槽模式 | ✅ 实机验证 |
 | ZXHN G7615V1 (ZX279132) | `g7615v1` | `g7615_loader.uImage` | legacy uImage → env 模板模式（others 0x320000 + env 0x280000 整块模板） | ✅ 实机验证（2026-12-23） |
 | SK-D848 (ZX279131) | `skd848` | `skd848_loader_slot.bin` | kernel 槽模式（ZTE slot + FIT → kernel0 前 2 MiB） | ✅ 实机验证；按 **parameter tags TAGH0201 型号**（失败再读 Linux 设备名）识别 |
+| SK-D849 (ZX279131) | `skd849` | `skd849_loader_slot.bin` | kernel 槽模式（ZTE slot + FIT → kernel0 前 2 MiB） | 初版（2026-12-28，未实机验证）；按 parameter tags 型号识别 |
 | 未识别设备 | `generic` | — | 未适配 | 仅备份 |
 
 工具是通用的：**发布包不打包任何机型的 loader**；loader 从 `zx27913x-uboot2` 发布页获取。

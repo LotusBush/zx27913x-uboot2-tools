@@ -286,8 +286,44 @@ pub const SKD848: Profile = Profile {
     loader_marker: "SKD848 loader",
 };
 
+/// SK-D849 (ZX279131)：SKD848 的兄弟机型，分区结构完全一样，仅设备型号不同
+/// （parameter tags TAGH0201 tag 2183 = "SK-D849"）；stage1/stage2/env 指纹
+/// 来自 2026-12-28 原厂备份 /home/work/zx21973x/temp/a_backup/skd849。
+pub const SKD849: Profile = Profile {
+    id: "skd849",
+    family: "zx-sdk-thirdparty",
+    title: "SK-D849 (ZX279131)",
+    soc: "ZX279131",
+    erase_bytes: 131072,
+    boot_partition: "u-boot",
+    regions: &[
+        Region { name: "stage1", start: 0x000000, len: 0x20000, write: false, factory_sha256: &["f6dee03ad21410bc2049d08266840457bcfeee78901c4b293289eca79826f098"] },
+        Region { name: "stage2", start: 0x020000, len: 0x40000, write: true, factory_sha256: &["b9de370c4f1c817271cbb3ed6870ba92aa39422ed2aaf0d936a3fb66afaa0f3b"] },
+        Region { name: "slot_area", start: 0x060000, len: 0x120000, write: true, factory_sha256: &["e0e027a8afc7e64b5f0a7765a7a8701e8939c481024a048b954ab9dd7c8b2034"] },
+        Region { name: "env", start: 0x180000, len: 0x20000, write: true, factory_sha256: &["4ef94d359bffa89a4bf6f78a36d7c16db557628634aa730808a874948a7e4cb3"] },
+    ],
+    env_regions: &[(0x180000, 0x20000)],
+    slot_area: (0x060000, 0x120000),
+    slots: &[(0x060000, 0x40000), (0x0A0000, 0x40000)],
+    slot_max_bytes: 0x40000,
+    protected_partitions: &["parameter tags", "wlan", "awifi", "middleware", "phoneapp", "phoneapp1"],
+    stage2_banner: "U-Boot 2016.01-rc3+",
+    env_format: "crc32-le",
+    dram_mib: 512,
+    flash_form: "uboot",
+    uboot_target: Some(UbootTarget { label: "mt3", partition: "kernel0", offset: 0, max_bytes: 0x200000, phys: 0x200000 }),
+    bootimagenum: Some(BootImageNumSpec { label: "mt7", partition: "others", offset: 0x0, required: 0, phys: 0x4200000, size: 0x600000 }),
+    env_boot: None,
+    phys_features: &[(0x0, 0x200000), (0x2200000, 0x2000000), (0x4200000, 0x600000), (0x4800000, 0x400000), (0xfc00000, 0x400000)],
+    mtd_signature: &[("whole flash", 0x10000000), ("u-boot", 0x200000), ("parameter tags", 0x400000), ("kernel0", 0x2000000), ("middleware", 0x400000), ("usercfg", 0x800000), ("kernel1", 0x2000000), ("others", 0x600000), ("wlan", 0x400000), ("phoneapp", 0x200000), ("osgi", 0x1e00000), ("plugin_data", 0x6000000), ("osgi1", 0x1e00000), ("phoneapp1", 0x200000), ("awifi", 0x400000)],
+    kernel_release: "4.1.25",
+    // 创维系列按设备名识别：parameter tags TAGH0201 tag 2183 = "SK-D849"。
+    model_names: &["SKD849"],
+    loader_marker: "SKD849 loader",
+};
+
 pub fn all() -> &'static [(&'static str, &'static Profile)] {
-    &[("sg350h", &SG350H), ("g7615v1", &G7615V1), ("skd848", &SKD848), ("generic", &GENERIC)]
+    &[("sg350h", &SG350H), ("g7615v1", &G7615V1), ("skd848", &SKD848), ("skd849", &SKD849), ("generic", &GENERIC)]
 }
 
 pub fn get(id: &str) -> Option<&'static Profile> {

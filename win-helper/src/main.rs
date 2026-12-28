@@ -546,6 +546,11 @@ fn detect_skd848(probe: &str, _parts: &[(u32, String, u64)]) -> bool {
     probe_model_tokens(probe).iter().any(|t| t == "SKD848")
 }
 
+fn detect_skd849(probe: &str, _parts: &[(u32, String, u64)]) -> bool {
+    // 创维系列按设备名识别（兄弟机型分区结构完全一样，不能用分区签名）。
+    probe_model_tokens(probe).iter().any(|t| t == "SKD849")
+}
+
 const MODELS: &[WinModel] = &[
     WinModel {
         profile: "sg350h",
@@ -570,6 +575,14 @@ const MODELS: &[WinModel] = &[
         priv_pass: "aDm8H%MdA",
         loader_files: &["skd848_loader_slot.bin", "skd848_loader.bin", "loader.uImage"],
         detect: detect_skd848,
+    },
+    WinModel {
+        profile: "skd849",
+        title: "SKD849 (ZX279131)",
+        model_token: "SKD849",
+        priv_pass: "aDm8H%MdA",
+        loader_files: &["skd849_loader_slot.bin", "skd849_loader.bin", "loader.uImage"],
+        detect: detect_skd849,
     },
 ];
 
